@@ -16,6 +16,15 @@ modules:
       layout: basic
       icon: resource:issue-panel-ui;icon.svg
 
+  jira:workflowValidator:
+    - key: context-checkpoint-workflow-gate
+      name: Context Checkpoint Drift Gate
+      description: Blocks Jira workflow transitions when captured context checkpoints show unacknowledged Jira specification, dependency, or Confluence PRD drift, or fail-closed verification.
+      function: workflow-validator-fn
+      projectTypes:
+        - company-managed
+        - team-managed
+
   rovo:mcp:
     - key: context-checkpoint-mcp
       name: Context Checkpoint MCP
@@ -24,6 +33,17 @@ modules:
         - check-context-checkpoint
         - list-project-checkpoints
         - get-handoff-receipt
+
+  rovo:skill:
+    - key: context-checkpoint-skill
+      source:
+        dir: skills/context-checkpoint
+      dependencies:
+        tools:
+          - capture-context-checkpoint
+          - check-context-checkpoint
+          - list-project-checkpoints
+          - get-handoff-receipt
 
   rovo:agent:
     - key: context-checkpoint-sentinel
@@ -55,6 +75,8 @@ modules:
         - check-context-checkpoint
         - list-project-checkpoints
         - get-handoff-receipt
+      skills:
+        - context-checkpoint-skill
 
   action:
     - key: capture-context-checkpoint
@@ -130,6 +152,8 @@ modules:
       handler: index.panelHandler
     - key: project-resolver
       handler: index.projectHandler
+    - key: workflow-validator-fn
+      handler: index.workflowValidatorHandler
     - key: mcp-capture-fn
       handler: index.mcpCaptureHandler
     - key: mcp-check-fn

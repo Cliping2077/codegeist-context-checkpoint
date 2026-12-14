@@ -1,6 +1,7 @@
 // Forge function entry points referenced by manifest.yml (`src/index.js`).
 export { handler as panelHandler } from './server/resolver.mjs';
 export { projectHandler } from './server/projectResolver.mjs';
+export { workflowValidatorHandler } from './server/workflowValidator.mjs';
 export {
   captureContextCheckpoint as mcpCaptureHandler,
   checkContextCheckpoint as mcpCheckHandler,

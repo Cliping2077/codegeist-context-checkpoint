@@ -1,0 +1,84 @@
+// Native Jira Workflow Transition Gate (`jira:workflowValidator` — v4.0).
+// Blocks Jira status transitions when any active context checkpoint slot on the work item
+// exhibits unacknowledged drift (`REVIEW_REQUIRED`), fail-closed verification (`CANNOT_VERIFY`),
+// expired baseline (`EXPIRED_BASELINE`), or missing baseline (`NO_CHECKPOINT`).
+//
+// Security invariants:
+// - Strictly zero `asApp()` privilege escalation and zero write scopes.
+// - Extracts caller `accountId` and `installScope` from trusted Forge validator event/context.
+// - Zero confidential prose in returned workflow validator error messages.
+import { createCheckpointService } from './service.mjs';
+
+const UUID_SUFFIX_PATTERN =
+  /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+export function extractTrustedValidatorContext(payload, context) {
+  const accountId =
+    (typeof context?.accountId === 'string' && context.accountId.trim()) ||
+    (typeof context?.principal?.accountId === 'string' && context.principal.accountId.trim()) ||
+    (typeof payload?.user?.accountId === 'string' && payload.user.accountId.trim()) ||
+    (typeof payload?.user === 'string' && payload.user.trim()) ||
+    '';
+
+  let installScope =
+    (typeof context?.cloudId === 'string' && context.cloudId.trim()) ||
+    (typeof payload?.context?.cloudId === 'string' && payload.context.cloudId.trim()) ||
+    '';
+
+  if (!installScope && typeof context?.installContext === 'string') {
+    const trimmed = context.installContext.trim();
+    const uuidMatch = UUID_SUFFIX_PATTERN.exec(trimmed);
+    installScope = uuidMatch ? uuidMatch[1] : trimmed;
+  }
+
+  const rawIssueId = payload?.issue?.id;
+  const issueId =
+    rawIssueId !== undefined && rawIssueId !== null ? String(rawIssueId).trim() : '';
+  const issueKey =
+    typeof payload?.issue?.key === 'string' && payload.issue.key.trim()
+      ? payload.issue.key.trim()
+      : null;
+
+  if (!accountId || !installScope || !issueId) {
+    return { ok: false };
+  }
+
+  return {
+    ok: true,
+    principal: { accountId, installScope },
+    trustedAnchorId: issueId,
+    issueKey,
+  };
+}
+
+export function createWorkflowValidatorHandler(service = createCheckpointService()) {
+  return async function runWorkflowValidator(payload, context) {
+    const trusted = extractTrustedValidatorContext(payload, context);
+    if (!trusted.ok) {
+      return {
+        result: false,
+        errorMessage:
+          'Context Checkpoint Gate [CANNOT_VERIFY]: Unable to establish trusted caller or work item context for workflow transition.',
+      };
+    }
+
+    const outcome = await service.validateWorkflowTransition({
+      principal: trusted.principal,
+      trustedAnchorId: trusted.trustedAnchorId,
+      issueKey: trusted.issueKey,
+    });
+
+    if (outcome.result === true) {
+      return { result: true };
+    }
+
+    return {
+      result: false,
+      errorMessage:
+        outcome.errorMessage ||
+        'Context Checkpoint Gate [CANNOT_VERIFY]: Context verification did not pass.',
+    };
+  };
+}
+
+export const workflowValidatorHandler = createWorkflowValidatorHandler();

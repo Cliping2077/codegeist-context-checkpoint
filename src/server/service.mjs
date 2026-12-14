@@ -1028,5 +1028,106 @@ export function createCheckpointService({
         markdownReport: markdownLines.join('\n'),
       };
     },
+
+    async validateWorkflowTransition({
+      principal,
+      trustedAnchorId,
+      issueKey = null,
+    }) {
+      let cleanPrincipal;
+      try {
+        cleanPrincipal = ensurePrincipal(principal);
+      } catch {
+        return {
+          result: false,
+          status: STATES.UNKNOWN,
+          reasonCode: REASON_CODES.UNTRUSTED_CONTEXT,
+          errorMessage:
+            'Context Checkpoint Gate [CANNOT_VERIFY]: Unable to establish trusted caller or installation identity for this workflow transition.',
+        };
+      }
+
+      const anchorId = String(trustedAnchorId || '').trim();
+      if (!isValidIssueId(anchorId)) {
+        return {
+          result: false,
+          status: STATES.UNKNOWN,
+          reasonCode: REASON_CODES.INCOMPLETE_CONTEXT,
+          errorMessage:
+            'Context Checkpoint Gate [CANNOT_VERIFY]: Missing or invalid Jira work item identifier in transition event.',
+        };
+      }
+
+      const issueLabel =
+        typeof issueKey === 'string' && isValidIssueKeyOrId(issueKey.trim())
+          ? issueKey.trim().toUpperCase()
+          : `issue #${anchorId}`;
+
+      const slots = await store.listIssueSlots({
+        ...cleanPrincipal,
+        anchorId,
+      });
+
+      if (!Array.isArray(slots) || slots.length === 0) {
+        return {
+          result: false,
+          status: STATES.NONE,
+          reasonCode: 'NO_CHECKPOINT',
+          errorMessage: `Context Checkpoint Gate [NO_CHECKPOINT]: No personal context baseline captured for ${issueLabel}. Capture a checkpoint in the Context Checkpoint panel or via Rovo/MCP before transitioning.`,
+        };
+      }
+
+      const verifiedSlots = [];
+      for (const entry of slots.slice(0, LIMITS.MAX_SLOTS_PER_ISSUE)) {
+        const slotName = normalizeSlotName(entry?.slot || 'default');
+        const report = await this.checkContext({
+          principal: cleanPrincipal,
+          trustedAnchorId: anchorId,
+          issueIdOrKey: anchorId,
+          slot: slotName,
+          includeLivePreviews: false,
+          actorSource: 'WORKFLOW_GATE',
+          recordAudit: true,
+        });
+
+        if (report.status === STATES.CHANGED) {
+          const receiptTag = report.merkle?.receiptId || 'REVIEW_REQUIRED';
+          const driftSummary =
+            report.changes
+              .map((c) => (c.sourceKey ? `${c.sourceKey}:${c.field}` : c.field))
+              .slice(0, 4)
+              .join(', ') || 'context mutated';
+          return {
+            result: false,
+            status: STATES.CHANGED,
+            slot: slotName,
+            receiptId: report.merkle?.receiptId || null,
+            errorMessage: `Context Checkpoint Gate [${receiptTag}]: Unacknowledged context drift (REVIEW_REQUIRED) in slot "${slotName}" on ${issueLabel} (${driftSummary}). Re-verify and explicitly replace your baseline before transitioning.`,
+          };
+        }
+
+        if (report.status !== STATES.SAME) {
+          const codes = (report.reasonCodes || []).join(', ') || REASON_CODES.INCOMPLETE_CONTEXT;
+          return {
+            result: false,
+            status: report.status,
+            slot: slotName,
+            reasonCode: codes,
+            errorMessage: `Context Checkpoint Gate [${report.status}]: Slot "${slotName}" on ${issueLabel} failed verification (${codes}). Confirm Jira/Confluence permissions and baseline freshness before transitioning.`,
+          };
+        }
+
+        verifiedSlots.push({
+          slot: slotName,
+          receiptId: report.merkle?.receiptId || null,
+        });
+      }
+
+      return {
+        result: true,
+        status: STATES.SAME,
+        verifiedSlots,
+      };
+    },
   };
 }
