@@ -1,0 +1,27 @@
+{
+  "name": "context-checkpoint-forge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Context Checkpoint — Atlassian Forge app for Jira and Rovo MCP that deterministically verifies whether task and blocking dependency context changed since handoff.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "build:ui": "node scripts/build-ui.mjs",
+    "lint:manifest": "node scripts/validate-manifest.mjs",
+    "benchmark": "node scripts/run-benchmark.mjs",
+    "test": "node --test reference/checkpoint.test.mjs tests/*.test.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/resolver": "^2.0.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@forge/manifest": "^13.10.0",
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,0 +1,8 @@
+# Shared agent instructions / 第二自然
+Read README, 01, 02 and 03 before coding. Product scope is locked to Jira issue context checkpoints. No scope expansion without owner approval. Keep progress in docs/STATUS.md with evidence, exact commands, logs with secrets removed, and blockers. Never fabricate a result or claim deployment from a mock. Do not change original reference/ fixtures to make tests pass; record any legitimate spec correction separately.
+
+## Ownership
+Antigravity: integration branch, Forge scaffold and environment, UI, adapters, deployment; Codex: core and tests on separate branch, security review and release checklist. Do not edit same files simultaneously. Shared interfaces in 02; only owner merges. Run tests and inspect diff before each merge; use small commits. Do not push public repos or deploy production without user approval. Agents may read official docs, no account credentials in model context or chat.
+
+## Rules
+No paid APIs, external egress, GPU use, destructive operations, broad scopes or credential capture. Owner enters tokens directly in terminal; never print, read, store or send them. Real integration tests use synthetic data in authorized dev site. Use asUser; owner identity from trusted context; no asApp fallback; no user impersonation. Redact errors. Any UNKNOWN must be visibly not green. Keep project original; record dependency licenses and AI-assisted contributions. All submission text in English (Chinese planning docs internal). Actual test logs separated from design goals. If integration fails, report rather than fake. Preserve time for December selection contest; stop at scope gates.

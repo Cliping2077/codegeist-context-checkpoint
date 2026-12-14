@@ -1,0 +1,47 @@
+modules:
+  jira:issuePanel:
+    - key: context-checkpoint-panel
+      resource: issue-panel-ui
+      resolver:
+        function: panel-resolver
+      title: Context Checkpoint
+      icon: resource:issue-panel-ui;icon.svg
+      viewportSize: medium
+
+  rovo:mcp:
+    - key: context-checkpoint-mcp
+      name: Context Checkpoint MCP
+      tools:
+        - check-context-checkpoint
+
+  action:
+    - key: check-context-checkpoint
+      name: Check Context Checkpoint
+      function: mcp-check-fn
+      actionVerb: GET
+      description: Deterministically checks whether selected Jira issue fields and direct blocking dependencies match the caller's personal captured checkpoint fingerprint.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          description: The Jira issue key to verify against the caller's personal context checkpoint (for example, PROJ-123).
+
+  function:
+    - key: panel-resolver
+      handler: index.panelHandler
+    - key: mcp-check-fn
+      handler: index.mcpHandler
+
+resources:
+  - key: issue-panel-ui
+    path: static/issue-panel/build
+
+permissions:
+  scopes:
+    - read:jira-work
+    - storage:app
+
+app:
+  runtime:
+    name: nodejs24.x
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
