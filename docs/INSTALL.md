@@ -1,6 +1,6 @@
-# Installation & Judge Testing Guide (`docs/INSTALL.md`)
+# Installation & Judge Testing Guide — v2.0 (`docs/INSTALL.md`)
 
-**Context Checkpoint** is an Atlassian Forge app for **Jira Cloud** (with an optional read-only **Rovo MCP** tool). It runs 100% on Forge-hosted compute and storage with zero external network egress and zero paid LLM dependencies.
+**Context Checkpoint v2.0** is a 4-module, cross-product Atlassian Forge app for **Jira Cloud**, **Confluence Cloud** (optional cross-product integration), **Atlassian MCP (`rovo:mcp`)**, and **Rovo Agents (`rovo:agent`)**. It executes 100% on Forge-hosted compute and storage with zero external egress and zero paid LLM dependencies.
 
 ---
 
@@ -8,42 +8,31 @@
 
 1. Open the production installation link provided in the Devpost submission:
    `[FILL AFTER LIVE DEPLOY: https://developer.atlassian.com/console/install/...]`
-2. Select a **Jira Cloud test site** where you have permission to install Forge apps and review the two minimal scopes requested:
-   - `read:jira-work` — reads `summary`, `description`, `status`, and `issuelinks` on the current issue and its direct `Blocks` dependencies strictly under the current user's permissions (`asUser()`).
-   - `storage:app` — stores SHA-256 version fingerprints (never raw issue text) in Forge KVS isolated per user and installation.
-3. Open any Jira issue on that site (for example, `PROJ-1`) and click **Context Checkpoint** in the Jira issue panel actions bar to open the panel.
+2. Select your **Jira Cloud test site** (and optionally grant **Confluence** on the same site if you wish to test cross-product Confluence PRD version tracking). Minimal requested scopes:
+   - `read:jira-work` — reads `summary`, `description`, `status`, `issuelinks`, and `remotelink` strictly under the caller's permissions (`asUser()`).
+   - `read:page:confluence` — reads lightweight metadata (`id`, `title`, `status`, `version.number`) on Confluence pages linked to the Jira issue strictly via `asUser()`.
+   - `storage:app` — stores SHA-256 structural fingerprints, named slot directories, and numeric project radar indexes in Forge KVS (never raw issue prose or Confluence page text).
 
 ---
 
-## 2. Recommended 3-Minute Verification Walkthrough
+## 2. Recommended 4-Minute Judge Walkthrough
 
-1. **Initial Empty State (`No checkpoint`)**
-   - Create Issue A (`PROJ-1`, summary `"Implement CSV export"`, description `"AC: UTF-8 CSV only"`) and Issue B (`PROJ-2`, status `Done`).
-   - Link `PROJ-2` to `PROJ-1` using the standard **Blocks** link type (`PROJ-1 is blocked by PROJ-2`).
-   - Open the **Context Checkpoint** panel on `PROJ-1`. Confirm status displays **No checkpoint**.
-2. **Capture & Verify (`Unchanged`)**
-   - Click **Capture checkpoint**. Confirm status transitions to **Unchanged**, showing `PROJ-1` summary, description fingerprint, and `PROJ-2 (Done)` in the monitored scope table.
-   - Change an out-of-scope field on `PROJ-1` (e.g., add a label or change Assignee) and click **Re-check**. Confirm status remains **Unchanged**.
-3. **Detect Context Drift (`Review required`)**
-   - Edit `PROJ-1`'s description to `"AC: UTF-8 CSV and JSON"` and transition `PROJ-2` from `Done` back to `Open` (or `To Do`).
-   - Click **Re-check** on `PROJ-1`. Confirm status becomes **Review required**, highlighting both `Task description (Changed)` and `PROJ-2 (status changed)`.
-4. **Explicit Replacement & Deletion**
-   - Click **Replace checkpoint** -> confirm replacement in the inline prompt -> verify baseline updates cleanly.
-   - Click **Delete** -> confirm deletion -> verify panel returns to **No checkpoint**.
-5. **Optional Rovo Studio / MCP Verification (`check-context-checkpoint`)**
-   - On a site with Rovo Studio enabled, invoke the `Context Checkpoint MCP` read-only tool `check-context-checkpoint` with `issueKey: "PROJ-1"` under the same user account.
-   - Verify the tool returns the exact same deterministic `status`, `changes`, and `reasonCodes` without exposing raw snapshot text.
+1. **Issue Cockpit & Multi-Slot Capture (`jira:issuePanel`)**
+   - Create `PROJ-1` and `PROJ-2` (`Done`), link `PROJ-1 is blocked by PROJ-2`, and optionally paste a Confluence page URL from the same site into `PROJ-1`'s description.
+   - Open **Context Checkpoint** on `PROJ-1`, select slot **`coding-agent`**, and click **Capture checkpoint** (`Unchanged`).
+   - Switch to the **Topology Graph** tab to view the live SVG dependency & Confluence spec map, and open **Agent Handoff & PR Receipt** to inspect the SHA-256 Merkle Root Receipt (`CCP-V2-...`).
+2. **Pinpointing Structural ADF, Blocker & Confluence Drift**
+   - Edit a heading section or checklist item in `PROJ-1`'s description, reopen `PROJ-2`, or publish a new edit on the linked Confluence page (`v1 → v2`).
+   - Click **Re-check**: confirm status flips to **`Review required`**, pinpointing the exact modified ADF section heading, `PROJ-2 (status changed)`, and Confluence version jump (`v1 → v2`).
+3. **Project Context Drift Radar (`jira:projectPage`)**
+   - In the Jira Project left sidebar, open **Context Drift Radar** -> click **Sweep & Re-verify All** -> filter by `Review Required` and preview/copy the Markdown Sprint Readiness Report.
+4. **Rovo Sentinel Agent (`rovo:agent`) & 4-Tool MCP Server (`rovo:mcp`)**
+   - In Rovo Chat or Rovo Studio, invoke **Context Sentinel** (or call `capture-context-checkpoint`, `check-context-checkpoint`, `list-project-checkpoints`, and `get-handoff-receipt` directly) under the same user account and verify identical deterministic output.
 
 ---
 
-## 3. For Developers (Deploying from Source)
+## 3. Deploying from Source
 
-### Prerequisites
-- Node.js `22.23.4+` or `24.22.1+` LTS
-- Atlassian Forge CLI (`npm install -g @forge/cli`)
-- An Atlassian Developer account and free Jira Cloud developer site (`https://go.atlassian.com/cloud-dev`)
-
-### Build, Test & Deploy Commands
 ```bash
 npm install
 npm run build:ui
@@ -51,7 +40,9 @@ npm run lint:manifest
 npm test
 
 forge login
-forge register
+forge register "Context Checkpoint"
 forge deploy -e development
 forge install --site <your-site>.atlassian.net --product jira
+# Optional if Confluence exists on the same site:
+forge install --site <your-site>.atlassian.net --product confluence
 ```

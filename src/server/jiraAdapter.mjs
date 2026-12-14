@@ -1,14 +1,18 @@
-// User-scoped Jira REST v3 adapter.
-// Strictly uses asUser() (never asApp()), requests only summary/description/status/issuelinks,
+// User-scoped Jira REST v3 + optional Cross-Product Confluence v2 adapter.
+// Strictly uses asUser() (never asApp()), requests only summary/description/status/issuelinks (+ remotelink),
 // enforces concurrency <= 3, timeouts, bounded 429/5xx retry, uniform 403/404 redaction,
-// and pre/post anchor TOCTOU verification.
+// structural ADF analysis, and pre/post anchor TOCTOU verification.
 import { isValidIssueId, hashValue, LIMITS, REASON_CODES } from '../core/checkpoint.mjs';
+import {
+  analyzeDescriptionStructure,
+  extractConfluencePageIds,
+} from '../core/adfAnalyzer.mjs';
+import { createConfluenceAdapter } from './confluenceAdapter.mjs';
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_CONCURRENCY = 3;
 const DEFAULT_RETRY_DELAY_MS = 200;
 
-// Recognized Jira "Blocks" link type signatures (English + common localized Jira defaults)
 const BLOCKING_TYPE_NAMES = new Set([
   'blocks',
   'blocking',
@@ -72,6 +76,7 @@ export function classifyIssueLink(link, configuredBlockTypeIds = []) {
 }
 
 async function mapWithConcurrency(items, concurrency, worker) {
+  if (!items.length) return [];
   const results = new Array(items.length);
   let nextIndex = 0;
   const laneCount = Math.min(Math.max(1, concurrency), items.length);
@@ -111,49 +116,93 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function createDefaultForgeRequester() {
+async function createDefaultForgeRequesters() {
   const forgeApiMod = await import('@forge/api');
   const api =
     typeof forgeApiMod.asUser === 'function'
       ? forgeApiMod
       : forgeApiMod.default?.default || forgeApiMod.default;
   const route = forgeApiMod.route || forgeApiMod.default?.route;
-  return async function requestJiraAsUser(issueIdOrKey, fieldsCsv) {
-    // Strictly asUser() — never asApp()
-    return api
-      .asUser()
-      .requestJira(route`/rest/api/3/issue/${issueIdOrKey}?fields=${fieldsCsv}`, {
-        headers: { Accept: 'application/json' },
-      });
+  return {
+    async requestJiraIssue(issueIdOrKey, fieldsCsv) {
+      return api
+        .asUser()
+        .requestJira(route`/rest/api/3/issue/${issueIdOrKey}?fields=${fieldsCsv}`, {
+          headers: { Accept: 'application/json' },
+        });
+    },
+    async requestJiraRemoteLinks(issueIdOrKey) {
+      return api
+        .asUser()
+        .requestJira(route`/rest/api/3/issue/${issueIdOrKey}/remotelink`, {
+          headers: { Accept: 'application/json' },
+        });
+    },
   };
 }
 
-function anchorQuickSignature(parsedAnchor) {
+function extractProjectKeyFromIssueKey(issueKey) {
+  if (typeof issueKey !== 'string') return null;
+  const m = issueKey.trim().match(/^([A-Z][A-Z0-9_]{0,19})-[1-9][0-9]{0,8}$/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+function anchorQuickSignature(parsedAnchor, remoteLinkPageIds = []) {
   return [
     hashValue(parsedAnchor.summary),
     hashValue(parsedAnchor.description),
     hashValue(parsedAnchor.blockingRefs.map((r) => r.id).sort()),
+    hashValue([...remoteLinkPageIds].sort()),
   ].join(':');
 }
 
 export function createJiraAdapter({
   requestIssueAsUser = null,
+  requestRemoteLinksAsUser = null,
+  confluenceAdapter = null,
   configuredBlockTypeIds = [],
   timeoutMs = DEFAULT_TIMEOUT_MS,
   concurrency = DEFAULT_CONCURRENCY,
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,
 } = {}) {
-  let cachedRequester = requestIssueAsUser;
+  let cachedIssueRequester = requestIssueAsUser;
+  let cachedRemoteLinksRequester = requestRemoteLinksAsUser;
+  const usingCustomMockIssueRequester = Boolean(requestIssueAsUser);
 
-  async function getRequester() {
-    if (!cachedRequester) {
-      cachedRequester = await createDefaultForgeRequester();
+  const resolvedConfluenceAdapter =
+    confluenceAdapter ||
+    createConfluenceAdapter({
+      timeoutMs,
+      concurrency,
+      retryDelayMs,
+      // When running offline mock unit tests that only injected requestIssueAsUser without a Confluence mock,
+      // avoid trying to load live @forge/api runtime unless Confluence pages are actually linked.
+    });
+
+  async function getIssueRequester() {
+    if (!cachedIssueRequester) {
+      const defs = await createDefaultForgeRequesters();
+      cachedIssueRequester = defs.requestJiraIssue;
+      if (!cachedRemoteLinksRequester) {
+        cachedRemoteLinksRequester = defs.requestJiraRemoteLinks;
+      }
     }
-    return cachedRequester;
+    return cachedIssueRequester;
+  }
+
+  async function getRemoteLinksRequester() {
+    if (cachedRemoteLinksRequester) return cachedRemoteLinksRequester;
+    if (usingCustomMockIssueRequester) {
+      // Custom mock tests that didn't supply requestRemoteLinksAsUser default to empty remote links
+      return async () => ({ status: 200, async json() { return []; } });
+    }
+    const defs = await createDefaultForgeRequesters();
+    cachedRemoteLinksRequester = defs.requestJiraRemoteLinks;
+    return cachedRemoteLinksRequester;
   }
 
   async function fetchIssueSafe(issueIdOrKey, fieldsCsv) {
-    const requester = await getRequester();
+    const requester = await getIssueRequester();
     for (let attempt = 0; attempt < 2; attempt++) {
       let response;
       try {
@@ -176,12 +225,10 @@ export function createJiraAdapter({
         }
       }
 
-      // Uniform external treatment of 401/403/404 to prevent existence/permission leakage
       if (status === 401 || status === 403 || status === 404) {
         return { ok: false, category: 'unavailable', reasonCode: REASON_CODES.SOURCE_UNAVAILABLE };
       }
 
-      // 429 or 5xx: retry once, then fail closed
       if (status === 429 || status >= 500) {
         if (attempt === 0) {
           await sleep(retryDelayMs);
@@ -195,12 +242,28 @@ export function createJiraAdapter({
     return { ok: false, category: 'transient', reasonCode: REASON_CODES.TRANSIENT_API_ERROR };
   }
 
+  async function fetchRemoteLinksSafe(issueId) {
+    const requester = await getRemoteLinksRequester();
+    try {
+      const resp = await withTimeout(() => requester(String(issueId)), timeoutMs);
+      const status = Number(resp?.status ?? 0);
+      if (status >= 200 && status < 300) {
+        const list = await resp.json();
+        return Array.isArray(list) ? list : [];
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }
+
   function parseAnchorPayload(raw) {
     if (!raw || typeof raw !== 'object' || !raw.fields || typeof raw.fields !== 'object') {
       return { ok: false, reasonCode: REASON_CODES.INCOMPLETE_CONTEXT };
     }
     const id = String(raw.id || '');
     const key = typeof raw.key === 'string' && raw.key.trim() ? raw.key.trim() : null;
+    const projectKey = extractProjectKeyFromIssueKey(key);
     const { summary, description, status, issuelinks } = raw.fields;
 
     if (!isValidIssueId(id) || typeof summary !== 'string' || !Array.isArray(issuelinks)) {
@@ -223,7 +286,7 @@ export function createJiraAdapter({
         continue;
       }
       if (classified.id === id) {
-        continue; // ignore self-link if present
+        continue;
       }
       if (!byId.has(classified.id)) {
         byId.set(classified.id, {
@@ -248,17 +311,21 @@ export function createJiraAdapter({
       return {
         ok: false,
         reasonCode: REASON_CODES.DEPENDENCY_LIMIT_EXCEEDED,
-        anchorMeta: { id, key, summary, statusId, statusName },
+        anchorMeta: { id, key, projectKey, summary, statusId, statusName },
       };
     }
+
+    const adfAnalysis = analyzeDescriptionStructure(description ?? null);
 
     return {
       ok: true,
       anchor: {
         id,
         key,
+        projectKey,
         summary,
         description: description ?? null,
+        adfAnalysis,
         statusId,
         statusName,
         blockingRefs,
@@ -297,12 +364,10 @@ export function createJiraAdapter({
   }
 
   return {
-    /**
-     * Loads anchor issue + direct blocking dependencies under caller's asUser() permissions,
-     * optionally probes missing baseline dependency IDs to separate genuine unlink from 403/404,
-     * and re-reads the anchor at the end to detect mid-flight TOCTOU modifications.
-     */
-    async loadLiveContext(issueIdOrKey, { previousDependencyIds = [] } = {}) {
+    async loadLiveContext(
+      issueIdOrKey,
+      { previousDependencyIds = [], previousConfluenceIds = [] } = {}
+    ) {
       const firstAnchorResp = await fetchIssueSafe(
         issueIdOrKey,
         'summary,description,status,issuelinks'
@@ -325,9 +390,15 @@ export function createJiraAdapter({
       }
 
       const anchor = parsedFirst.anchor;
-      const sigBefore = anchorQuickSignature(anchor);
+      const remoteLinksBefore = await fetchRemoteLinksSafe(anchor.id);
+      const confluencePageIdsBefore = extractConfluencePageIds({
+        urls: anchor.adfAnalysis.extractedUrls,
+        remoteLinks: remoteLinksBefore,
+      });
 
-      // Fetch full fields (including description) for each selected blocking dependency
+      const sigBefore = anchorQuickSignature(anchor, confluencePageIdsBefore);
+
+      // Fetch full fields for each selected blocking Jira dependency
       const depResults = await mapWithConcurrency(
         anchor.blockingRefs,
         concurrency,
@@ -348,6 +419,7 @@ export function createJiraAdapter({
             anchorMeta: {
               id: anchor.id,
               key: anchor.key,
+              projectKey: anchor.projectKey,
               summary: anchor.summary,
               statusId: anchor.statusId,
               statusName: anchor.statusName,
@@ -359,9 +431,13 @@ export function createJiraAdapter({
       const dependencies = depResults.map((r) => r.dependency);
       const currentDepIdSet = new Set(dependencies.map((d) => d.id));
 
-      // Probe any baseline dependencies no longer attached to anchor to check if caller can still read them
+      // Probe missing baseline Jira dependencies
       const missingOldIds = Array.from(
-        new Set((previousDependencyIds || []).filter((id) => isValidIssueId(id) && !currentDepIdSet.has(id)))
+        new Set(
+          (previousDependencyIds || []).filter(
+            (id) => isValidIssueId(id) && !currentDepIdSet.has(id)
+          )
+        )
       );
 
       const verifiedRemovedIds = [];
@@ -381,16 +457,32 @@ export function createJiraAdapter({
               anchorMeta: {
                 id: anchor.id,
                 key: anchor.key,
+                projectKey: anchor.projectKey,
                 summary: anchor.summary,
               },
             };
           }
-          // If 403/404 ('unavailable'), we intentionally omit oldId from verifiedRemovedIds
-          // so core.check fails closed with SOURCE_UNAVAILABLE without leaking oldId.
         }
       }
 
-      // Post-read TOCTOU guard: re-read anchor and confirm scoped anchor fields + link set stayed stable
+      // Load linked Confluence specification pages (if any current or baseline pages exist)
+      const confResult = await resolvedConfluenceAdapter.loadLinkedPages(confluencePageIdsBefore, {
+        previousPageIds: previousConfluenceIds,
+      });
+      if (!confResult.ok) {
+        return {
+          ok: false,
+          reasonCode: confResult.reasonCode,
+          anchorMeta: {
+            id: anchor.id,
+            key: anchor.key,
+            projectKey: anchor.projectKey,
+            summary: anchor.summary,
+          },
+        };
+      }
+
+      // Post-read TOCTOU guard: re-read anchor + remote links and confirm scoped context stayed stable
       const secondAnchorResp = await fetchIssueSafe(
         anchor.id,
         'summary,description,status,issuelinks'
@@ -404,13 +496,25 @@ export function createJiraAdapter({
       }
 
       const parsedSecond = parseAnchorPayload(secondAnchorResp.data);
-      if (!parsedSecond.ok || anchorQuickSignature(parsedSecond.anchor) !== sigBefore) {
+      const remoteLinksAfter = await fetchRemoteLinksSafe(anchor.id);
+      const confluencePageIdsAfter = parsedSecond.ok
+        ? extractConfluencePageIds({
+            urls: parsedSecond.anchor.adfAnalysis.extractedUrls,
+            remoteLinks: remoteLinksAfter,
+          })
+        : [];
+
+      if (
+        !parsedSecond.ok ||
+        anchorQuickSignature(parsedSecond.anchor, confluencePageIdsAfter) !== sigBefore
+      ) {
         return {
           ok: false,
           reasonCode: REASON_CODES.CONCURRENT_MODIFICATION,
           anchorMeta: {
             id: anchor.id,
             key: anchor.key,
+            projectKey: anchor.projectKey,
             summary: anchor.summary,
           },
         };
@@ -429,13 +533,27 @@ export function createJiraAdapter({
             description: d.description,
             statusId: d.statusId,
           })),
+          confluencePages: confResult.pages.map((p) => ({
+            id: p.id,
+            title: p.title,
+            versionNumber: p.versionNumber,
+            status: p.status,
+          })),
         },
         liveView: {
           anchor: {
             id: anchor.id,
             key: anchor.key,
+            projectKey: anchor.projectKey,
             summary: anchor.summary,
             descriptionPreview: summarizeDescriptionForDisplay(anchor.description),
+            adfSections: anchor.adfAnalysis.liveSections.map((s) => ({
+              ordinal: s.ordinal,
+              level: s.level,
+              headingText: s.headingText,
+              blockCount: s.blockCount,
+            })),
+            adfFacets: anchor.adfAnalysis.profile.facets,
             statusName: anchor.statusName,
             ignoredNonBlockingCount: anchor.ignoredNonBlockingCount,
           },
@@ -447,17 +565,21 @@ export function createJiraAdapter({
             statusName: d.statusName,
             descriptionPreview: summarizeDescriptionForDisplay(d.description),
           })),
+          confluencePages: confResult.pages.map((p) => ({
+            id: p.id,
+            title: p.title,
+            versionNumber: p.versionNumber,
+            status: p.status,
+            webui: p.webui,
+          })),
         },
         verifiedRemovedIds,
+        verifiedRemovedConfluenceIds: confResult.verifiedRemovedConfluenceIds,
       };
     },
   };
 }
 
-/**
- * Extracts plain-text preview (max 240 chars) from Jira ADF or plain string for safe text-only UI rendering.
- * Never returns HTML; UI renders strictly as escaped text nodes.
- */
 export function summarizeDescriptionForDisplay(description, maxLen = 240) {
   if (description === null || description === undefined) return '(Empty description)';
   let rawText = '';

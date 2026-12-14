@@ -1,4 +1,5 @@
-/* Native Atlassian Design Token theme sheet (no gradients, narrow-panel adaptive, strict CSP safe) */
+/* Native Atlassian Design Token theme sheet v2.0 (Issue Cockpit + SVG Topology + Project Drift Radar)
+ * Strict Forge CSP compliant: zero inline style attributes required anywhere. */
 :root {
   --cp-surface: var(--ds-surface, #ffffff);
   --cp-surface-sunken: var(--ds-surface-sunken, #f7f8f9);
@@ -80,6 +81,15 @@ body {
   overflow-x: hidden;
 }
 
+.cp-radar-shell {
+  padding: 20px 24px;
+  max-width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .cp-topbar {
   display: flex;
   flex-wrap: wrap;
@@ -105,20 +115,105 @@ body {
   color: var(--cp-text);
 }
 
+.cp-radar-title {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--cp-text);
+}
+
 .cp-key-pill {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 3px;
   background-color: var(--cp-neutral-bg);
   color: var(--cp-text-subtle);
 }
 
+.cp-receipt-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background-color: var(--cp-info-bg);
+  color: var(--cp-info-text);
+  border: 1px solid var(--cp-info-border);
+}
+
+.cp-slotbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background-color: var(--cp-surface-sunken);
+  border: 1px solid var(--cp-border);
+}
+
+.cp-slot-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.cp-slot-btn {
+  appearance: none;
+  border: 1px solid var(--cp-border);
+  background-color: var(--cp-surface);
+  color: var(--cp-text-subtle);
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.cp-slot-btn-active {
+  background-color: var(--cp-brand-bg);
+  color: var(--cp-brand-text);
+  border-color: var(--cp-brand-bg);
+  font-weight: 600;
+}
+
+.cp-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 2px solid var(--cp-border);
+}
+
+.cp-tab {
+  appearance: none;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cp-text-subtle);
+  cursor: pointer;
+}
+
+.cp-tab:hover {
+  color: var(--cp-text);
+}
+
+.cp-tab-active {
+  color: var(--cp-info-text);
+  border-bottom-color: var(--cp-brand-bg);
+}
+
 .cp-timestamps {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   font-size: 11px;
   color: var(--cp-text-subtlest);
 }
@@ -251,6 +346,12 @@ body {
   border: 1px solid var(--cp-danger-border);
 }
 
+.cp-lozenge-info {
+  background-color: var(--cp-info-bg);
+  color: var(--cp-info-text);
+  border: 1px solid var(--cp-info-border);
+}
+
 .cp-banner-text {
   margin: 0;
   font-size: 12px;
@@ -304,6 +405,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: center;
   gap: 6px;
 }
 
@@ -346,25 +448,178 @@ body {
 
 .cp-preview {
   margin: 2px 0 0;
-  padding: 6px 8px;
+  padding: 8px 10px;
   background-color: var(--cp-surface-sunken);
+  border: 1px solid var(--cp-border);
   border-radius: 3px;
-  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
   color: var(--cp-text-subtle);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  max-height: 240px;
+  overflow-y: auto;
 }
 
 .cp-hash {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   color: var(--cp-text-subtlest);
+  overflow-wrap: anywhere;
 }
 
 .cp-tag-list {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.cp-diff-list {
+  margin: 4px 0 0;
+  padding: 6px 10px 6px 24px;
+  background-color: var(--cp-warning-bg);
+  border: 1px solid var(--cp-warning-border);
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--cp-warning-text);
+}
+
+/* SVG Topology Graph classes (zero inline styles!) */
+.cp-topology-wrap {
+  padding: 10px;
+  background-color: var(--cp-surface-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cp-topology-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  background-color: var(--cp-surface);
+  border: 1px solid var(--cp-border);
+  border-radius: 4px;
+}
+
+.cp-svg-edge {
+  stroke: var(--cp-border-bold);
+  stroke-width: 1.6;
+  fill: none;
+}
+
+.cp-svg-edge-changed {
+  stroke: var(--cp-warning-border);
+  stroke-width: 2.2;
+  stroke-dasharray: 4 2;
+  fill: none;
+}
+
+.cp-svg-node-none {
+  fill: var(--cp-surface-sunken);
+  stroke: var(--cp-border-bold);
+  stroke-width: 1.5;
+}
+
+.cp-svg-node-same {
+  fill: var(--cp-success-bg);
+  stroke: var(--cp-success-border);
+  stroke-width: 1.8;
+}
+
+.cp-svg-node-changed {
+  fill: var(--cp-warning-bg);
+  stroke: var(--cp-warning-border);
+  stroke-width: 2;
+}
+
+.cp-svg-node-unknown {
+  fill: var(--cp-danger-bg);
+  stroke: var(--cp-danger-border);
+  stroke-width: 2;
+}
+
+.cp-svg-node-info {
+  fill: var(--cp-info-bg);
+  stroke: var(--cp-info-border);
+  stroke-width: 1.8;
+}
+
+.cp-svg-title {
+  fill: var(--cp-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cp-svg-sub {
+  fill: var(--cp-text-subtle);
+  font-size: 9.5px;
+}
+
+/* Project Drift Radar KPI Grid & Table */
+.cp-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.cp-kpi-card {
+  border: 1px solid var(--cp-border);
+  border-radius: 4px;
+  padding: 12px 14px;
+  background-color: var(--cp-surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cp-kpi-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--cp-text-subtlest);
+}
+
+.cp-kpi-value {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--cp-text);
+}
+
+.cp-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--cp-border);
+  border-radius: 4px;
+  background-color: var(--cp-surface-raised);
+}
+
+.cp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.cp-table th {
+  text-align: left;
+  padding: 9px 12px;
+  background-color: var(--cp-surface-sunken);
+  border-bottom: 1px solid var(--cp-border);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--cp-text-subtle);
+}
+
+.cp-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--cp-border);
+  vertical-align: top;
+}
+
+.cp-table tr:last-child td {
+  border-bottom: none;
 }
 
 .cp-footnote {

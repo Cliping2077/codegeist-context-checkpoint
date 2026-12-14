@@ -1,22 +1,21 @@
-// Evaluates Context Checkpoint against two simplified synthetic baselines across 24 frozen scenarios:
+// Evaluates Context Checkpoint v2.0 against two simplified synthetic baselines across 36 frozen scenarios:
 // 1. Static Handoff Baseline (no re-check after handoff -> never alerts)
 // 2. Anchor `updated`-timestamp Heuristic Baseline (alerts iff anchor.updated changed and anchor is readable)
-// 3. Context Checkpoint Full Service Stack
-import { SYNTHETIC_24_SCENARIOS } from '../fixtures/synthetic_24_scenarios.mjs';
+// 3. Context Checkpoint v2.0 Full Cross-Product Service Stack (Jira + Structural ADF + Confluence Specs)
+import { SYNTHETIC_36_SCENARIOS } from '../fixtures/synthetic_24_scenarios.mjs';
 import { createCheckpointStore } from '../src/server/checkpointStore.mjs';
+import { createConfluenceAdapter } from '../src/server/confluenceAdapter.mjs';
 import { createJiraAdapter } from '../src/server/jiraAdapter.mjs';
 import { createCheckpointService } from '../src/server/service.mjs';
 
-function buildScenarioRequester(scenarioState, getPhase) {
+function buildScenarioAdapters(scenarioState, getPhase) {
   let firstCheckAnchorReadDone = false;
 
-  return async function requestIssueAsUser(issueIdOrKey, fieldsCsv) {
-    const phase = getPhase(); // 'handoff' | 'check'
+  async function requestIssueAsUser(issueIdOrKey, fieldsCsv) {
+    const phase = getPhase();
     const db = phase === 'handoff' ? scenarioState.issuesAtHandoff : scenarioState.issuesAtCheck;
     const allowed =
-      phase === 'handoff'
-        ? null
-        : new Set(scenarioState.allowedIssueIdsAtCheck || []);
+      phase === 'handoff' ? null : new Set(scenarioState.allowedIssueIdsAtCheck || []);
 
     if (phase === 'check' && scenarioState.httpFailureAtCheck) {
       const { target, status } = scenarioState.httpFailureAtCheck;
@@ -29,9 +28,7 @@ function buildScenarioRequester(scenarioState, getPhase) {
       db[issueIdOrKey] ||
       Object.values(db).find((it) => it.key.toUpperCase() === String(issueIdOrKey).toUpperCase());
 
-    if (!found) {
-      return { status: 404, async json() { return { message: 'Not found' }; } };
-    }
+    if (!found) return { status: 404, async json() { return { message: 'Not found' }; } };
     if (allowed && !allowed.has(found.id)) {
       return { status: 403, async json() { return { message: 'Forbidden' }; } };
     }
@@ -61,17 +58,55 @@ function buildScenarioRequester(scenarioState, getPhase) {
       db['10001'].fields.summary += ' [concurrent edit]';
     }
 
-    return {
-      status: 200,
-      async json() {
-        return snapshotCopy;
-      },
-    };
-  };
+    return { status: 200, async json() { return snapshotCopy; } };
+  }
+
+  async function requestRemoteLinksAsUser() {
+    const phase = getPhase();
+    const list =
+      phase === 'handoff' ? scenarioState.remoteLinksAtHandoff : scenarioState.remoteLinksAtCheck;
+    return { status: 200, async json() { return structuredClone(list || []); } };
+  }
+
+  async function requestPageAsUser(pageId) {
+    const phase = getPhase();
+    const db =
+      phase === 'handoff' ? scenarioState.confluenceAtHandoff : scenarioState.confluenceAtCheck;
+    const allowed =
+      phase === 'handoff' ? null : new Set(scenarioState.allowedConfluenceIdsAtCheck || []);
+
+    if (phase === 'check' && scenarioState.confluenceFailureAtCheck) {
+      const { target, status } = scenarioState.confluenceFailureAtCheck;
+      if (target === 'ALL' || target === String(pageId)) {
+        return { status, async json() { return { message: 'Synthetic Confluence fault' }; } };
+      }
+    }
+
+    const found = db?.[String(pageId)];
+    if (!found) return { status: 404, async json() { return { message: 'Not found' }; } };
+    if (allowed && !allowed.has(String(pageId))) {
+      return { status: 403, async json() { return { message: 'Forbidden' }; } };
+    }
+
+    return { status: 200, async json() { return structuredClone(found); } };
+  }
+
+  const confluenceAdapter = createConfluenceAdapter({
+    requestPageAsUser,
+    retryDelayMs: 2,
+    timeoutMs: 500,
+  });
+
+  return createJiraAdapter({
+    requestIssueAsUser,
+    requestRemoteLinksAsUser,
+    confluenceAdapter,
+    retryDelayMs: 2,
+    timeoutMs: 500,
+  });
 }
 
 function computeBinaryAlertMetrics(rows, pickAlertFlag) {
-  // Positive class: scenario requires human/agent review or cannot be verified (expectedStatus !== 'UNCHANGED')
   let tp = 0;
   let fp = 0;
   let tn = 0;
@@ -92,7 +127,7 @@ function computeBinaryAlertMetrics(rows, pickAlertFlag) {
 export async function runSyntheticBenchmark() {
   const rows = [];
 
-  for (const scenario of SYNTHETIC_24_SCENARIOS) {
+  for (const scenario of SYNTHETIC_36_SCENARIOS) {
     let phase = 'handoff';
     let clockMs = Date.parse(scenario.state.handoffIso);
     const memMap = new Map();
@@ -103,11 +138,7 @@ export async function runSyntheticBenchmark() {
     };
 
     const store = createCheckpointStore({ kvsClient, now: () => clockMs });
-    const jiraAdapter = createJiraAdapter({
-      requestIssueAsUser: buildScenarioRequester(scenario.state, () => phase),
-      retryDelayMs: 2,
-      timeoutMs: 500,
-    });
+    const jiraAdapter = buildScenarioAdapters(scenario.state, () => phase);
     const service = createCheckpointService({
       store,
       jiraAdapter,
@@ -123,7 +154,6 @@ export async function runSyntheticBenchmark() {
       throw new Error(`Unexpected handoff capture failure in ${scenario.id}: ${captureRes.errorCode}`);
     }
 
-    // Advance to check phase
     phase = 'check';
     clockMs = Date.parse(scenario.state.checkIso);
     const checkReport = await service.checkContext({
@@ -132,10 +162,8 @@ export async function runSyntheticBenchmark() {
       issueIdOrKey: '10001',
     });
 
-    // Baseline A: Static handoff snapshot (no active re-check; never alerts)
     const staticBaselineStatus = 'UNCHANGED';
 
-    // Baseline B: Anchor updated-timestamp heuristic (checks only anchor.updated)
     let updatedHeuristicStatus = 'UNCHANGED';
     const anchorAccessible =
       scenario.state.allowedIssueIdsAtCheck.includes('10001') &&
@@ -182,15 +210,21 @@ export async function runSyntheticBenchmark() {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, '/')}` || process.argv[1]?.endsWith('run-benchmark.mjs')) {
+if (process.argv[1]?.endsWith('run-benchmark.mjs')) {
   const summary = await runSyntheticBenchmark();
-  console.log(JSON.stringify({
-    syntheticOnly: summary.syntheticOnly,
-    totalScenarios: summary.totalScenarios,
-    exact3WayMatches: summary.exact3WayMatches,
-    safeUnknownHandling: `${summary.safeUnknownCount}/${summary.totalUnknownScenarios}`,
-    unsafeGreenOnUnknown: summary.unsafeGreenOnUnknown,
-    metrics: summary.metrics,
-    failures: summary.failures,
-  }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        syntheticOnly: summary.syntheticOnly,
+        totalScenarios: summary.totalScenarios,
+        exact3WayMatches: summary.exact3WayMatches,
+        safeUnknownHandling: `${summary.safeUnknownCount}/${summary.totalUnknownScenarios}`,
+        unsafeGreenOnUnknown: summary.unsafeGreenOnUnknown,
+        metrics: summary.metrics,
+        failures: summary.failures,
+      },
+      null,
+      2
+    )
+  );
 }

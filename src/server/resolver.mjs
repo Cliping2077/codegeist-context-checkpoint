@@ -1,6 +1,4 @@
-// Forge Custom UI Resolver entry point for jira:issuePanel.
-// Extracts caller accountId, installation context, and issue ID strictly from trusted req.context.
-// Ignores and rejects forged accountId / mismatched issueId in client payloads.
+// Forge Custom UI Resolver entry point for jira:issuePanel (v2.0 Multi-Slot + Audit + Receipts).
 import ResolverPkg from '@forge/resolver';
 import { createCheckpointService } from './service.mjs';
 import { STATES, REASON_CODES, RECOMMENDATIONS } from '../core/checkpoint.mjs';
@@ -27,7 +25,6 @@ export function extractTrustedPanelContext(req) {
     return { ok: false, reasonCode: REASON_CODES.UNTRUSTED_CONTEXT };
   }
 
-  // If payload specified an anchorId/issueId that disagrees with extension context, reject!
   const payload = req?.payload;
   if (payload && typeof payload === 'object') {
     if (payload.anchorId !== undefined && String(payload.anchorId) !== issueId) {
@@ -65,26 +62,37 @@ function untrustedFailure() {
 
 export function createResolverHandlers(service = createCheckpointService()) {
   return {
-    async getStatus(req) {
+    async getStatus(req, { recordAudit = false } = {}) {
       const trusted = extractTrustedPanelContext(req);
       if (!trusted.ok) return untrustedFailure();
+      const slot = req?.payload?.slot || 'default';
       const report = await service.checkContext({
         principal: trusted.principal,
         trustedAnchorId: trusted.trustedAnchorId,
         issueIdOrKey: trusted.trustedAnchorId,
+        slot,
         includeLivePreviews: true,
+        actorSource: 'UI',
+        recordAudit,
       });
       return { ok: true, issueKey: trusted.trustedIssueKey, report };
+    },
+
+    async recheck(req) {
+      return this.getStatus(req, { recordAudit: true });
     },
 
     async captureCheckpoint(req) {
       const trusted = extractTrustedPanelContext(req);
       if (!trusted.ok) return untrustedFailure();
       const confirmReplace = req?.payload?.confirmReplace === true;
+      const slot = req?.payload?.slot || 'default';
       const result = await service.captureCheckpoint({
         principal: trusted.principal,
         trustedAnchorId: trusted.trustedAnchorId,
+        slot,
         confirmReplace,
+        actorSource: 'UI',
       });
       return { ...result, issueKey: trusted.trustedIssueKey };
     },
@@ -92,9 +100,11 @@ export function createResolverHandlers(service = createCheckpointService()) {
     async deleteCheckpoint(req) {
       const trusted = extractTrustedPanelContext(req);
       if (!trusted.ok) return untrustedFailure();
+      const slot = req?.payload?.slot || 'default';
       const result = await service.deleteCheckpoint({
         principal: trusted.principal,
         trustedAnchorId: trusted.trustedAnchorId,
+        slot,
       });
       return { ...result, issueKey: trusted.trustedIssueKey };
     },
@@ -106,7 +116,7 @@ const handlers = createResolverHandlers(defaultService);
 const resolver = new ResolverClass();
 
 resolver.define('getStatus', (req) => handlers.getStatus(req));
-resolver.define('recheck', (req) => handlers.getStatus(req));
+resolver.define('recheck', (req) => handlers.recheck(req));
 resolver.define('captureCheckpoint', (req) => handlers.captureCheckpoint(req));
 resolver.define('deleteCheckpoint', (req) => handlers.deleteCheckpoint(req));
 

@@ -5,11 +5,13 @@ import esbuild from 'esbuild';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const publicDir = path.join(rootDir, 'static', 'issue-panel', 'public');
-const outDir = path.join(rootDir, 'static', 'issue-panel', 'build');
 
-await mkdir(outDir, { recursive: true });
+const sharedCss = path.join(rootDir, 'static', 'issue-panel', 'public', 'styles.css');
+const sharedIcon = path.join(rootDir, 'static', 'issue-panel', 'public', 'icon.svg');
 
+// 1. Build Jira Issue Panel Cockpit (`static/issue-panel/build`)
+const panelOut = path.join(rootDir, 'static', 'issue-panel', 'build');
+await mkdir(panelOut, { recursive: true });
 await esbuild.build({
   entryPoints: [path.join(rootDir, 'static', 'issue-panel', 'src', 'main.jsx')],
   bundle: true,
@@ -17,14 +19,46 @@ await esbuild.build({
   sourcemap: false,
   target: ['es2020'],
   format: 'iife',
-  outfile: path.join(outDir, 'app.js'),
-  define: {
-    'process.env.NODE_ENV': '"production"',
-  },
+  outfile: path.join(panelOut, 'app.js'),
+  define: { 'process.env.NODE_ENV': '"production"' },
+});
+await copyFile(
+  path.join(rootDir, 'static', 'issue-panel', 'public', 'index.html'),
+  path.join(panelOut, 'index.html')
+);
+await copyFile(sharedCss, path.join(panelOut, 'styles.css'));
+await copyFile(sharedIcon, path.join(panelOut, 'icon.svg'));
+
+// 2. Build Jira Project Drift Radar (`static/project-radar/build`)
+const radarOut = path.join(rootDir, 'static', 'project-radar', 'build');
+await mkdir(radarOut, { recursive: true });
+await esbuild.build({
+  entryPoints: [path.join(rootDir, 'static', 'project-radar', 'src', 'main.jsx')],
+  bundle: true,
+  minify: true,
+  sourcemap: false,
+  target: ['es2020'],
+  format: 'iife',
+  outfile: path.join(radarOut, 'app.js'),
+  define: { 'process.env.NODE_ENV': '"production"' },
+});
+await copyFile(
+  path.join(rootDir, 'static', 'project-radar', 'public', 'index.html'),
+  path.join(radarOut, 'index.html')
+);
+await copyFile(sharedCss, path.join(radarOut, 'styles.css'));
+await copyFile(sharedIcon, path.join(radarOut, 'icon.svg'));
+
+// 3. Build Local Interactive Preview Workbench (`preview/demo-bundle.js`)
+await esbuild.build({
+  entryPoints: [path.join(rootDir, 'preview', 'src', 'demoMain.jsx')],
+  bundle: true,
+  minify: true,
+  sourcemap: false,
+  target: ['es2020'],
+  format: 'iife',
+  outfile: path.join(rootDir, 'preview', 'demo-bundle.js'),
+  define: { 'process.env.NODE_ENV': '"production"' },
 });
 
-for (const asset of ['index.html', 'styles.css', 'icon.svg']) {
-  await copyFile(path.join(publicDir, asset), path.join(outDir, asset));
-}
-
-console.log('Custom UI bundle built successfully -> static/issue-panel/build/');
+console.log('Built Custom UI bundles -> static/issue-panel/build/, static/project-radar/build/, & preview/demo-bundle.js');

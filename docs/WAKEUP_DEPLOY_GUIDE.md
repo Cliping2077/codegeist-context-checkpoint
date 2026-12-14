@@ -1,72 +1,58 @@
-# 睡醒后 15 分钟上云部署与提交指南 (`docs/WAKEUP_DEPLOY_GUIDE.md`)
+# 睡醒后上云实测与冲奖指南 — v2.0 满配冲奖版 (`docs/WAKEUP_DEPLOY_GUIDE.md`)
 
-所有本地研发工作（核心引擎、权限安全服务、Jira Issue Panel 前端构建、只读 `rovo:mcp` 模块、官方 `@forge/manifest` 完整静态校验、38 项自动化测试、24 场景合成基准评测、全套英文文档与 Devpost 提交文案）**已在昨晚全部完成并验证通过**。
-
-由于遵守安全红线（绝不代注册账号、绝不触碰或伪造你的个人 API Token），只剩最后一步**由你本人账号授权上云 + 录屏提交**。
+已将最初的保守极简版全面升级为 **4 模块跨产品满配冲奖架构（v2.0）**，同时瞄准：
+- **主赛道**：*Apps for Software Teams*（一等奖 \$15,000 / 二等奖 \$8,000 / 三等奖 \$5,000）
+- **专项奖 1**：*Best App with Atlassian MCP*（\$1,500，`rovo:mcp` 完整 4 工具协议）
+- **专项奖 2**：*Best Rovo Agents*（\$1,500，`rovo:agent` 原生 `Context Sentinel` 守卫 Agent）
 
 ---
 
-## 第一步：本地 10 秒看效果（无需联网登录）
+## 第一步：睡醒先花 30 秒在浏览器体验 v2.0 双端工作台
 
-直接用浏览器双击打开：
+直接双击打开：
 `C:\Users\陈佳宏\.gemini\antigravity\scratch\codegeist-context-checkpoint\preview\local-demo.html`
-你可以一键切换 Jira 明/暗主题，模拟“捕获检查点 → PM 改需求描述 → 阻塞依赖重新打开 → 撤销依赖权限触发安全阻断 → 查看 `rovo:mcp` 工具 JSON 输出”。
+
+这个离线工作台直接挂载了**真实的生产 React 组件**，你可以现场点按体验：
+1. **Jira Issue Panel 四标签页驾驶舱**：多槽位（`default` / `coding-agent` / `pre-pr`）切换 → 捕获基线 → 点上方模拟按钮“改 ADF Acceptance Criteria 段落”、“重开阻塞任务 `CHK-2`”、“升级关联 Confluence 需求文档 `v12 → v13`” → 切到 **Topology Graph** 看动态变色的跨产品 SVG 拓扑图 → 切到 **Agent Handoff & PR Receipt** 一键生成带 SHA-256 默克尔树根（Merkle Root）的 PR 验证凭证！
+2. **Jira Project Drift Radar 项目级漂移雷达大盘**：点击顶部切换到第二个视图，体验全项目并行扫描 KPI 大盘与一键导出冲刺就绪报告。
+3. **可选：交给 GPT-6.3 做独立红队审计**：直接让它读项目里的 `docs/GPT63_AUDIT_BRIEF.md`，里面已经备好了完整架构映射、5 条安全红线核查项和一键复核命令。
 
 ---
 
-## 第二步：准备免费测试站点与 Forge CLI 登录（约 5 分钟）
+## 第二步：5 条命令部署到你的免费 Atlassian 开发测试站点
 
-1. **升级 Node 到最新 24 LTS 小版本 + 全局安装官方 Forge CLI**（在 PowerShell 运行）：
-   > 说明：当前电脑为 `Node v24.18.0`，而 `@forge/cli@16.1.0` 要求 `^24.22.1` 或 `^22.23.4`。先升一下小版本最稳：
+1. **升级 Node 24 小版本并安装官方 Forge CLI**：
    ```powershell
    winget upgrade OpenJS.NodeJS.LTS
-   # 重新打开一个 PowerShell 窗口后执行：
+   # 重开一个 PowerShell 窗口：
    npm install -g @forge/cli
    forge --version
    ```
-2. **申请免费 Jira Cloud 开发测试站点**（如果还没有）：
-   - 打开 `https://go.atlassian.com/cloud-dev` 登录你的 Atlassian 账号，免费创建一个开发站点（如 `yourname-dev.atlassian.net`，自带 Jira，0 费用）。
-3. **创建 Atlassian API Token 并在终端登录**：
-   - 打开 `https://id.atlassian.com/manage-profile/security/api-tokens` 创建 API Token。
-   - 在终端执行（Token 直接粘贴进终端，不要发给任何 AI）：
-     ```powershell
-     forge login
-     ```
+2. **申请免费 Jira + Confluence 云端开发站点**（自带双产品，0 费用）：
+   - 打开 `https://go.atlassian.com/cloud-dev` 创建免费开发站点（如 `yourname-dev.atlassian.net`）。
+   - 在 `https://id.atlassian.com/manage-profile/security/api-tokens` 创建 API Token，在终端执行 `forge login`（Token 直接粘贴进终端，不要发进聊天框）。
+3. **注册、部署并安装应用**：
+   ```powershell
+   cd "C:\Users\陈佳宏\.gemini\antigravity\scratch\codegeist-context-checkpoint"
+
+   forge register "Context Checkpoint"
+   forge lint
+   forge deploy -e development
+
+   # 先安装到 Jira（必选）
+   forge install --site <你的站点>.atlassian.net --product jira
+   # 若同站点开通了 Confluence，再执行一行授权 Confluence 跨产品读取：
+   forge install --site <你的站点>.atlassian.net --product confluence
+   ```
 
 ---
 
-## 第三步：注册、部署并安装到你的 Jira 测试站点（约 3 分钟）
+## 第三步：拍 4 分钟王炸演示视频 & 提交 Devpost（截止：北京时间 12 月 23 日 04:00）
 
-```powershell
-cd "C:\Users\陈佳宏\.gemini\antigravity\scratch\codegeist-context-checkpoint"
-
-# 1. 在你的账号下注册此 Forge 应用（会自动把 manifest.yml 里的占位 UUID 替换成真实 App ARI）
-forge register "Context Checkpoint"
-
-# 2. 再次校验并部署到开发环境
-forge lint
-forge deploy -e development
-
-# 3. 安装到你的免费测试站点
-forge install --site <你的站点名>.atlassian.net --product jira
-```
-
-安装成功后：
-1. 打开你的 Jira 站点，新建两个测试任务 `CHK-1` 和 `CHK-2`，给 `CHK-1` 添加 `is blocked by CHK-2` 链接。
-2. 在 `CHK-1` 页面打开 **Context Checkpoint** 面板，实测 `Capture checkpoint` → 改描述/改 `CHK-2` 状态 → `Re-check`（触发 `Review required`）。
-3. 如果你的测试站点开通了 **Rovo Studio**，在 Rovo Studio 里测试调用 `Context Checkpoint MCP` 的 `check-context-checkpoint` 工具（输入 `CHK-1`）。
-   - **若测试站点未开通 Rovo Studio**：只需删掉 `manifest.yml` 中的 `rovo:mcp` 与 `action` 两段，只交主赛道 `Apps for Software Teams` 即可，主面板完全独立可用！
-
----
-
-## 第四步：生成评委安装链接 & 录视频提交（截止：北京时间 12 月 23 日 04:00）
-
-1. **部署生产环境并开启评委安装分享链接**：
+1. **4 分钟王炸视频逐镜头脚本**：已全部给你写好在 `docs/DEMO_VIDEO_SCRIPT.md`（从痛点开场 → 拓扑图与命名槽位 → Jira 段落 + 阻塞依赖 + Confluence 版本号三连漂移秒级定位 → Rovo Sentinel Agent / MCP 当场拦截过期提交并输出 PR 默克尔凭证 → 项目级雷达大盘横扫）。
+2. **发布生产环境分享链接**：
    ```powershell
    forge deploy -e production
    ```
-   然后打开 `https://developer.atlassian.com/console/myapps/` → 点进 `Context Checkpoint` → **Distribution** → 开启 **Sharing** → 复制生成的安装链接（最好用第二个免费测试站点试装一次确认无误）。
-2. **录制 4 分钟演示视频并上传公开 YouTube**：
-   - 分镜与英文台词已全部写在 `03_acceptance_and_demo.md` 第 30–37 行，按步骤实机录屏即可（小于 5 分钟，设为 Public 或 Unlisted 公开可访问，确认官方要求为 Public YouTube）。
-3. **填写 Devpost 提交表单（`https://codegeist2026.devpost.com/`）**：
-   - 全套英文填写内容已在 `docs/DEVPOST_SUBMISSION_READY.md` 写好，把里面的 `[FILL AFTER LIVE DEPLOY]` 替换成你的真实安装链接、实测结果摘要和 YouTube 链接，在 **12 月 22 日 12:00 PST（北京时间 12 月 23 日凌晨 04:00）** 前点击正式 **Submit**（注意保存草稿不算提交！）。
+   在 `https://developer.atlassian.com/console/myapps/` → `Context Checkpoint` → **Distribution** 开启 **Sharing** 复制评委一键安装链接。
+3. **复制 `docs/DEVPOST_SUBMISSION_READY.md` 提交到 `https://codegeist2026.devpost.com/`**！

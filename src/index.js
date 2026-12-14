@@ -1,3 +1,10 @@
 // Forge function entry points referenced by manifest.yml (`src/index.js`).
 export { handler as panelHandler } from './server/resolver.mjs';
-export { checkContextCheckpoint as mcpHandler } from './server/mcp.mjs';
+export { projectHandler } from './server/projectResolver.mjs';
+export {
+  captureContextCheckpoint as mcpCaptureHandler,
+  checkContextCheckpoint as mcpCheckHandler,
+  listProjectCheckpoints as mcpListProjectHandler,
+  getHandoffReceipt as mcpReceiptHandler,
+  checkContextCheckpoint as mcpHandler,
+} from './server/mcp.mjs';

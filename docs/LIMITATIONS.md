@@ -1,25 +1,21 @@
-# Technical Scope & Known Limitations (`docs/LIMITATIONS.md`)
+# Technical Scope & Known Limitations — v2.0 (`docs/LIMITATIONS.md`)
 
-Context Checkpoint intentionally trades breadth for **determinism, zero data leakage, and zero LLM cost**. Users and judges should be aware of the following explicit boundaries:
+Context Checkpoint v2.0 prioritizes **determinism, zero plaintext storage, fail-closed permission safety, and zero runtime LLM cost**. Key architectural boundaries:
 
-1. **Syntactic Fingerprints, Not Semantic Equivalence**
-   - Comparisons use canonicalized JSON (Unicode NFC, LF line endings, sorted object keys) hashed with SHA-256.
-   - Fixing a typo or changing ADF formatting (such as bolding text or updating a link URL) inside `summary` or `description` will trigger `REVIEW_REQUIRED`. Conversely, `UNCHANGED` only proves that the selected readable fields have the same canonical SHA-256 fingerprint — it never guarantees that generated code is correct or safe to deploy.
+1. **Structural & Syntactic Fingerprints, Not Natural-Language Semantic Equivalence**
+   - Comparisons use canonical JSON (Unicode NFC, LF line endings, sorted object keys) + structural ADF section/facet profiling hashed with SHA-256.
+   - Any edit inside a monitored field, ADF section, checklist, code block, blocking dependency status, or linked Confluence page version triggers `REVIEW_REQUIRED`. Conversely, `UNCHANGED` proves fingerprint equality across the monitored scope—not code correctness or deployment safety.
 
-2. **Explicitly Scoped Jira Fields**
-   - Included: Anchor `summary`, `description`, direct `Blocks` (`blocks` / `is blocked by`) link set, and each readable direct blocking issue's `summary`, `description`, and `status` ID.
-   - Excluded by design: Comments, attachments, custom fields outside `description`, `assignee`, `labels`, `priority`, `updated` timestamps, transitive (multi-hop) dependencies, and non-blocking link types (e.g., `Relates`, `Cloners`, `Duplicate`).
+2. **Explicitly Scoped Jira & Confluence Signals**
+   - **Monitored**: Anchor `summary`, `description` (with structural ADF heading/checklist/codeBlock/table/link decomposition, up to 32 sections), up to 10 direct `Blocks` (`blocks` / `is blocked by`) Jira dependencies (`summary`, `description`, `status`), and up to 10 linked same-site Confluence Cloud pages (`title`, `status`, `version.number`) discovered via Jira Remote Links or ADF Smart Links.
+   - **Excluded by design**: Comments, attachments, `assignee`, `labels`, `priority`, `issue.updated` timestamps, custom fields outside `description`, multi-hop transitive links, and non-blocking link types (`Relates`, `Cloners`, `Duplicate`).
 
-3. **Direct Dependency Cap (`<= 10`)**
-   - To keep interactive checks fast and well within Jira REST rate limits (bounded concurrency `<= 3`, 8s timeout), checkpoints support up to **10** direct blocking dependencies per issue. Issues exceeding 10 direct blocking links fail closed to `CANNOT_VERIFY` (`DEPENDENCY_LIMIT_EXCEEDED`).
+3. **Bounded Fan-Out & Concurrency**
+   - Direct blocking Jira dependencies (`<= 10`), linked Confluence pages (`<= 10`), named baseline slots per issue (`<= 5`), and Project Radar tracked items (`<= 50`) are bounded with `<= 3` concurrent API calls, 8s per-request timeouts, and 1x bounded retry on `429/5xx`. Overflowing caps fails closed to `CANNOT_VERIFY`.
 
-4. **Non-Atomic Multi-Issue Reads (Residual TOCTOU Window)**
-   - Jira Cloud REST APIs do not provide cross-issue transactional snapshots. Context Checkpoint mitigates mid-read races by re-reading the anchor issue at the end of every capture/check and returning `CANNOT_VERIFY` (`CONCURRENT_MODIFICATION`) if the anchor changed in flight, and any result applies strictly to the recorded `checkedAt` server timestamp.
+4. **Non-Atomic Cross-Resource Reads (Mitigated TOCTOU Window)**
+   - Jira and Confluence REST APIs do not support distributed multi-document read transactions. Every capture and check re-reads the anchor issue and remote links at completion and returns `CANNOT_VERIFY` (`CONCURRENT_MODIFICATION`) if the anchor signature changed mid-flight.
 
-5. **Personal Per-User Checkpoints & 30-Day Read-Time Expiration**
-   - Checkpoints are private to the capturing Atlassian `accountId` within an installation (`cloudId` / `installContext`) so one user can never probe or infer restricted dependencies captured by another user.
-   - Historical raw text is never stored; therefore, the UI highlights *which* fields changed and displays current live values (when readable) alongside short SHA-256 fingerprints rather than a line-by-line historical text diff.
-   - Baselines expire 30 days after `capturedAt` on read (`EXPIRED_BASELINE`) and require explicit user confirmation to replace or delete. Background scheduled purging is not enabled unless separately configured.
-
-6. **Rovo MCP External Client Preview Constraints**
-   - The `rovo:mcp` module (`check-context-checkpoint`) runs read-only under the caller's Atlassian identity. Primary verification targets **Rovo Studio** within an authorized Jira Cloud site; external third-party MCP desktop clients depend on Atlassian's preview OAuth consent support and site administrator settings.
+5. **Personal Per-User Isolation & Zero Historical Plaintext**
+   - Checkpoints, slot directories, audit logs, and Project Drift Radar indexes are isolated per `(installScope, accountId)` and store zero raw issue summaries, descriptions, or Confluence page titles. Because raw historical text is never stored, section diffs identify *which live heading section or facet* changed alongside short SHA-256 fingerprints rather than rendering historical line diffs.
+   - Checkpoints expire 30 days after `capturedAt` on read (`EXPIRED_BASELINE`) and never auto-overwrite without explicit `confirmReplace=true`.

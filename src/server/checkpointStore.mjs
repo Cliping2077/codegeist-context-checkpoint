@@ -1,11 +1,15 @@
-// Forge KVS wrapper with cryptographic owner isolation and 30-day read-time TTL.
-// Never trusts client-supplied accountId; hashes storage keys to stay within KVS key limits
-// and keep user identifiers out of stored records.
+// Forge KVS store v2.0:
+// - Cryptographic owner isolation (`installScope + accountId + anchorId + slot`)
+// - Named baseline slots (`default`, `coding-agent`, `pre-pr`, etc., up to 5 per issue)
+// - Per-slot 15-event privacy-safe audit ring buffer (zero raw issue text)
+// - Personal Project Drift Radar index (`installScope + accountId + projectKey`, stores numeric anchorId + slot ONLY)
+// - 30-day read-time TTL enforcement
 import { createHash } from 'node:crypto';
 import {
   isValidIssueId,
   isValidSnapshotShape,
   isSnapshotExpired,
+  normalizeSlotName,
   LIMITS,
   REASON_CODES,
 } from '../core/checkpoint.mjs';
@@ -39,24 +43,61 @@ export function validateTrustedPrincipal({ installScope, accountId, anchorId }) 
   }
 }
 
+export function isValidProjectKey(projectKey) {
+  return typeof projectKey === 'string' && /^[A-Z][A-Z0-9_]{0,19}$/i.test(projectKey.trim());
+}
+
 export function computeOwnerHash(installScope, accountId) {
   return createHash('sha256')
     .update(`owner:v1|${installScope.trim()}|${accountId.trim()}`, 'utf8')
     .digest('hex');
 }
 
-export function buildCheckpointKey({ installScope, accountId, anchorId }) {
+export function buildCheckpointKey({ installScope, accountId, anchorId, slot = 'default' }) {
+  validateTrustedPrincipal({ installScope, accountId, anchorId });
+  const cleanSlot = normalizeSlotName(slot);
+  if (cleanSlot === 'default') {
+    const digest = createHash('sha256')
+      .update(`cpkey:v1|${installScope.trim()}|${accountId.trim()}|${anchorId}`, 'utf8')
+      .digest('hex');
+    return `cp:v1:${digest}`;
+  }
+  const digest = createHash('sha256')
+    .update(`cpkey:v2|${installScope.trim()}|${accountId.trim()}|${anchorId}|${cleanSlot}`, 'utf8')
+    .digest('hex');
+  return `cp:v2:${digest}`;
+}
+
+export function buildSlotIndexKey({ installScope, accountId, anchorId }) {
   validateTrustedPrincipal({ installScope, accountId, anchorId });
   const digest = createHash('sha256')
-    .update(`cpkey:v1|${installScope.trim()}|${accountId.trim()}|${anchorId}`, 'utf8')
+    .update(`cpslots:v2|${installScope.trim()}|${accountId.trim()}|${anchorId}`, 'utf8')
     .digest('hex');
-  // 70 chars, matches /^[a-zA-Z0-9:._\s-#]+$/ and well under 100-char Forge KVS limit.
-  return `cp:v1:${digest}`;
+  return `cps:v2:${digest}`;
+}
+
+export function buildProjectIndexKey({ installScope, accountId, projectKey }) {
+  if (typeof accountId !== 'string' || accountId.trim().length < 3) {
+    throw new StoreSecurityError(REASON_CODES.UNTRUSTED_CONTEXT, 'Invalid accountId');
+  }
+  if (typeof installScope !== 'string' || installScope.trim().length < 2) {
+    throw new StoreSecurityError(REASON_CODES.UNTRUSTED_CONTEXT, 'Invalid installScope');
+  }
+  if (!isValidProjectKey(projectKey)) {
+    throw new StoreSecurityError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid projectKey');
+  }
+  const digest = createHash('sha256')
+    .update(
+      `cpproj:v2|${installScope.trim()}|${accountId.trim()}|${projectKey.trim().toUpperCase()}`,
+      'utf8'
+    )
+    .digest('hex');
+  return `cpp:v2:${digest}`;
 }
 
 async function resolveDefaultKvs() {
   const mod = await import('@forge/kvs');
-  return mod.kvs || mod.default;
+  return mod.kvs || mod.default?.kvs || mod.default;
 }
 
 export function createCheckpointStore({
@@ -70,36 +111,45 @@ export function createCheckpointStore({
   }
 
   return {
-    async get({ installScope, accountId, anchorId }) {
-      const key = buildCheckpointKey({ installScope, accountId, anchorId });
+    async get({ installScope, accountId, anchorId, slot = 'default' }) {
+      const cleanSlot = normalizeSlotName(slot);
+      const key = buildCheckpointKey({ installScope, accountId, anchorId, slot: cleanSlot });
       const expectedOwnerHash = computeOwnerHash(installScope, accountId);
       const client = await getClient();
       const record = await client.get(key);
 
       if (record === undefined || record === null) {
-        return { snapshot: null, expired: false, corrupted: false };
+        return { snapshot: null, expired: false, corrupted: false, auditLog: [], slot: cleanSlot };
       }
 
       if (
         typeof record !== 'object' ||
-        record.recordVersion !== 1 ||
+        (record.recordVersion !== 1 && record.recordVersion !== 2) ||
         record.ownerHash !== expectedOwnerHash ||
         !isValidSnapshotShape(record.snapshot) ||
         record.snapshot.anchorId !== anchorId
       ) {
-        return { snapshot: null, expired: false, corrupted: true };
+        return { snapshot: null, expired: false, corrupted: true, auditLog: [], slot: cleanSlot };
       }
 
       const expired = isSnapshotExpired(record.snapshot, now(), ttlMs);
+      const auditLog = Array.isArray(record.auditLog) ? record.auditLog : [];
       return {
         snapshot: record.snapshot,
         expired,
         corrupted: false,
+        auditLog,
+        slot: cleanSlot,
       };
     },
 
-    async save({ installScope, accountId, anchorId }, snapshot) {
-      const key = buildCheckpointKey({ installScope, accountId, anchorId });
+    async save(
+      { installScope, accountId, anchorId, slot = 'default', projectKey = null },
+      snapshot,
+      { auditEntry = null, previousAuditLog = [] } = {}
+    ) {
+      const cleanSlot = normalizeSlotName(slot);
+      const key = buildCheckpointKey({ installScope, accountId, anchorId, slot: cleanSlot });
       if (!isValidSnapshotShape(snapshot) || snapshot.anchorId !== anchorId) {
         throw new StoreSecurityError(
           REASON_CODES.INVALID_BASELINE,
@@ -108,20 +158,151 @@ export function createCheckpointStore({
       }
       const ownerHash = computeOwnerHash(installScope, accountId);
       const client = await getClient();
+
+      // Update per-issue slot directory (enforces MAX_SLOTS_PER_ISSUE)
+      const slotIdxKey = buildSlotIndexKey({ installScope, accountId, anchorId });
+      const existingSlotDir = await client.get(slotIdxKey);
+      let slots =
+        existingSlotDir &&
+        existingSlotDir.ownerHash === ownerHash &&
+        Array.isArray(existingSlotDir.slots)
+          ? existingSlotDir.slots.filter((s) => s && typeof s.slot === 'string')
+          : [];
+
+      const alreadyHasSlot = slots.some((s) => s.slot === cleanSlot);
+      if (!alreadyHasSlot && slots.length >= LIMITS.MAX_SLOTS_PER_ISSUE) {
+        throw new StoreSecurityError(
+          'SLOT_LIMIT_EXCEEDED',
+          `Maximum of ${LIMITS.MAX_SLOTS_PER_ISSUE} named checkpoint slots reached for this issue`
+        );
+      }
+
+      slots = slots.filter((s) => s.slot !== cleanSlot);
+      slots.unshift({ slot: cleanSlot, capturedAt: snapshot.capturedAt });
+      await client.set(slotIdxKey, { ownerHash, slots });
+
+      const mergedAudit = Array.isArray(previousAuditLog) ? [...previousAuditLog] : [];
+      if (auditEntry && typeof auditEntry === 'object') {
+        mergedAudit.unshift(auditEntry);
+      }
+      const trimmedAudit = mergedAudit.slice(0, LIMITS.MAX_AUDIT_EVENTS);
+
       const record = {
-        recordVersion: 1,
+        recordVersion: 2,
         ownerHash,
+        slot: cleanSlot,
         snapshot,
+        auditLog: trimmedAudit,
       };
       await client.set(key, record);
-      return { savedAt: snapshot.capturedAt };
+
+      // Update personal project index (stores numeric anchorId + slot + capturedAt ONLY — zero plaintext!)
+      if (projectKey && isValidProjectKey(projectKey)) {
+        const projKey = buildProjectIndexKey({ installScope, accountId, projectKey });
+        const existingProj = await client.get(projKey);
+        let items =
+          existingProj &&
+          existingProj.ownerHash === ownerHash &&
+          Array.isArray(existingProj.items)
+            ? existingProj.items.filter((it) => it && isValidIssueId(it.anchorId))
+            : [];
+        items = items.filter((it) => !(it.anchorId === anchorId && it.slot === cleanSlot));
+        items.unshift({
+          anchorId,
+          slot: cleanSlot,
+          capturedAt: snapshot.capturedAt,
+        });
+        await client.set(projKey, {
+          ownerHash,
+          items: items.slice(0, LIMITS.MAX_PROJECT_INDEX_ITEMS),
+        });
+      }
+
+      return { savedAt: snapshot.capturedAt, slot: cleanSlot };
     },
 
-    async remove({ installScope, accountId, anchorId }) {
-      const key = buildCheckpointKey({ installScope, accountId, anchorId });
+    async appendAuditEvent({ installScope, accountId, anchorId, slot = 'default' }, auditEntry) {
+      if (!auditEntry || typeof auditEntry !== 'object') return;
+      const cleanSlot = normalizeSlotName(slot);
+      const key = buildCheckpointKey({ installScope, accountId, anchorId, slot: cleanSlot });
+      const expectedOwnerHash = computeOwnerHash(installScope, accountId);
+      const client = await getClient();
+      const record = await client.get(key);
+      if (
+        !record ||
+        record.ownerHash !== expectedOwnerHash ||
+        !isValidSnapshotShape(record.snapshot)
+      ) {
+        return;
+      }
+      const existingLog = Array.isArray(record.auditLog) ? record.auditLog : [];
+      await client.set(key, {
+        ...record,
+        recordVersion: 2,
+        auditLog: [auditEntry, ...existingLog].slice(0, LIMITS.MAX_AUDIT_EVENTS),
+      });
+    },
+
+    async listIssueSlots({ installScope, accountId, anchorId }) {
+      const expectedOwnerHash = computeOwnerHash(installScope, accountId);
+      const client = await getClient();
+      const slotIdxKey = buildSlotIndexKey({ installScope, accountId, anchorId });
+      const dir = await client.get(slotIdxKey);
+      if (!dir || dir.ownerHash !== expectedOwnerHash || !Array.isArray(dir.slots)) {
+        // Fallback check for legacy v1 default key
+        const defaultRec = await this.get({ installScope, accountId, anchorId, slot: 'default' });
+        if (defaultRec.snapshot) {
+          return [{ slot: 'default', capturedAt: defaultRec.snapshot.capturedAt }];
+        }
+        return [];
+      }
+      return dir.slots;
+    },
+
+    async listProjectItems({ installScope, accountId, projectKey }) {
+      if (!isValidProjectKey(projectKey)) return [];
+      const expectedOwnerHash = computeOwnerHash(installScope, accountId);
+      const client = await getClient();
+      const projKey = buildProjectIndexKey({ installScope, accountId, projectKey });
+      const projRec = await client.get(projKey);
+      if (!projRec || projRec.ownerHash !== expectedOwnerHash || !Array.isArray(projRec.items)) {
+        return [];
+      }
+      return projRec.items.filter(
+        (it) => it && isValidIssueId(it.anchorId) && typeof it.slot === 'string'
+      );
+    },
+
+    async remove({ installScope, accountId, anchorId, slot = 'default', projectKey = null }) {
+      const cleanSlot = normalizeSlotName(slot);
+      const key = buildCheckpointKey({ installScope, accountId, anchorId, slot: cleanSlot });
+      const expectedOwnerHash = computeOwnerHash(installScope, accountId);
       const client = await getClient();
       await client.delete(key);
-      return { deleted: true };
+
+      const slotIdxKey = buildSlotIndexKey({ installScope, accountId, anchorId });
+      const dir = await client.get(slotIdxKey);
+      if (dir && dir.ownerHash === expectedOwnerHash && Array.isArray(dir.slots)) {
+        const remaining = dir.slots.filter((s) => s.slot !== cleanSlot);
+        if (remaining.length === 0) {
+          await client.delete(slotIdxKey);
+        } else {
+          await client.set(slotIdxKey, { ownerHash: expectedOwnerHash, slots: remaining });
+        }
+      }
+
+      if (projectKey && isValidProjectKey(projectKey)) {
+        const projKey = buildProjectIndexKey({ installScope, accountId, projectKey });
+        const projRec = await client.get(projKey);
+        if (projRec && projRec.ownerHash === expectedOwnerHash && Array.isArray(projRec.items)) {
+          const remainingItems = projRec.items.filter(
+            (it) => !(it.anchorId === anchorId && it.slot === cleanSlot)
+          );
+          await client.set(projKey, { ownerHash: expectedOwnerHash, items: remainingItems });
+        }
+      }
+
+      return { deleted: true, slot: cleanSlot };
     },
   };
 }
