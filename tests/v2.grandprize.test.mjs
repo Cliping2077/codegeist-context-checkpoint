@@ -313,7 +313,7 @@ test('v2 Cross-Product E2E: Confluence spec version bump (v12 -> v13) triggers R
   assert.equal(cap.status, STATES.SAME);
   assert.equal(cap.slot, 'coding-agent');
   assert.equal(cap.scope.readableConfluenceCount, 2);
-  assert.match(cap.receiptId, /^CCP-V2-[A-F0-9]{12}$/);
+  assert.match(cap.receiptId, /^CCP-V[23]-[A-F0-9]{12}$/);
 
   // Verify zero plaintext Confluence titles or Jira summaries exist anywhere in KVS (including Project Index!)
   const allKvsJson = JSON.stringify(Array.from(h.kvsMap.entries()));

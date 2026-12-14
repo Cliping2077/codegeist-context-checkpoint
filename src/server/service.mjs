@@ -1,12 +1,11 @@
-// Unified deterministic orchestration service v2.0 powering:
-// 1. Jira Issue Panel Cockpit (`jira:issuePanel`)
-// 2. Jira Project Context Drift Radar (`jira:projectPage`)
+// Unified deterministic orchestration service v3.0 powering:
+// 1. Jira Issue Panel Cockpit (`jira:issuePanel` — ADF sections, Parent/Subtasks, Blockers, Confluence AST sections, SVG Topology, Merkle v3 Receipts)
+// 2. Jira Project Context Drift Radar (`jira:projectPage` — JQL auto-discovery, batch capture, parallel drift sweep)
 // 3. 4-Tool Atlassian MCP Server (`rovo:mcp`)
 // 4. Native Rovo Sentinel Agent (`rovo:agent`)
 import {
   capture,
   check,
-  hashValue,
   isValidIssueId,
   normalizeSlotName,
   ValidationError,
@@ -64,16 +63,20 @@ function buildUnavailableReport({
             includedFields: [
               'summary',
               'description(structuralADF)',
+              'parentWorkItem',
+              'subtasks',
               'directBlockingDependencies',
-              'linkedConfluencePages',
+              'linkedConfluencePages(structuralADF)',
             ],
             maxDependencies: LIMITS.MAX_DEPENDENCIES,
+            maxSubtasks: LIMITS.MAX_SUBTASKS,
             maxConfluencePages: LIMITS.MAX_CONFLUENCE_PAGES,
             complete: false,
           }
         : null,
     changes: [],
     structuralDiff: null,
+    confluenceDiffs: null,
     reasonCodes: [safeReason],
     recommendation: RECOMMENDATIONS[STATES.UNKNOWN],
     unavailableNotice: 'Some captured context is unavailable.',
@@ -94,6 +97,7 @@ function enrichReport({
 }) {
   const { liveView, contextInput } = live;
   const depKeyById = new Map(liveView.dependencies.map((d) => [d.id, d.key || d.id]));
+  const subKeyById = new Map((liveView.subtasks || []).map((s) => [s.id, s.key || s.id]));
   const confById = new Map((liveView.confluencePages || []).map((p) => [p.id, p]));
 
   const currentSnapshotLike = capture(contextInput, checkedAt);
@@ -105,15 +109,19 @@ function enrichReport({
       ? snapshot.dependencies.map((d) => [d.id, d])
       : []
   );
+  const oldSubMap = new Map(
+    snapshot && Array.isArray(snapshot.subtasks)
+      ? snapshot.subtasks.map((s) => [s.id, s])
+      : []
+  );
   const oldConfMap = new Map(
     snapshot && Array.isArray(snapshot.confluencePages)
       ? snapshot.confluencePages.map((p) => [p.id, p])
       : []
   );
 
-  const curDepMap = new Map(
-    currentSnapshotLike.dependencies.map((d) => [d.id, d])
-  );
+  const curDepMap = new Map(currentSnapshotLike.dependencies.map((d) => [d.id, d]));
+  const curSubMap = new Map((currentSnapshotLike.subtasks || []).map((s) => [s.id, s]));
   const curConfMap = new Map(
     (currentSnapshotLike.confluencePages || []).map((p) => [p.id, p])
   );
@@ -131,21 +139,63 @@ function enrichReport({
         currentFingerprint: shortHash(currentSnapshotLike.anchor?.[chg.field]),
       };
     }
+    if (chg.kind === 'parent') {
+      return {
+        kind: 'parent',
+        field: fieldName,
+        rawField: chg.field,
+        sourceId: chg.sourceId,
+        sourceKey: liveView.parent?.key ? `Parent ${liveView.parent.key}` : `Parent #${chg.sourceId}`,
+        capturedFingerprint: snapshot?.parent ? shortHash(snapshot.parent[chg.field]) : null,
+        currentFingerprint: currentSnapshotLike.parent
+          ? shortHash(currentSnapshotLike.parent[chg.field])
+          : null,
+      };
+    }
+    if (chg.kind === 'subtask') {
+      const oldSub = oldSubMap.get(chg.sourceId);
+      const curSub = curSubMap.get(chg.sourceId);
+      const subKey = subKeyById.get(chg.sourceId);
+      return {
+        kind: 'subtask',
+        field: fieldName,
+        rawField: chg.field,
+        sourceId: chg.sourceId,
+        sourceKey: subKey ? `Subtask ${subKey}` : `Subtask #${chg.sourceId}`,
+        capturedFingerprint: oldSub ? shortHash(oldSub[chg.field]) : null,
+        currentFingerprint: curSub ? shortHash(curSub[chg.field]) : null,
+      };
+    }
     if (chg.kind === 'confluence') {
       const livePage = confById.get(chg.sourceId);
       const oldPage = oldConfMap.get(chg.sourceId);
       const curPage = curConfMap.get(chg.sourceId);
-      const versionDetail =
+      const pageAdfDiff = coreResult.confluenceDiffs?.[chg.sourceId] || null;
+      const sectionHints = pageAdfDiff?.sectionDiffs
+        ?.map((sd) =>
+          sd.liveHeading ? `Section "${sd.liveHeading}"` : `${sd.removedCount} section(s) removed`
+        )
+        .slice(0, 3);
+      const facetHints = pageAdfDiff?.facetChanges?.map((fc) => fc.facet) || [];
+      const versionPart =
         chg.capturedVersion !== undefined && chg.currentVersion !== undefined
           ? `v${chg.capturedVersion} → v${chg.currentVersion}`
           : null;
+      const combinedDetail = [
+        versionPart,
+        ...(sectionHints || []),
+        ...(facetHints.length ? [`facets: ${facetHints.join(',')}`] : []),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
       return {
         kind: 'confluence',
         field: fieldName,
         rawField: chg.field,
         sourceId: chg.sourceId,
         sourceKey: livePage ? `Confluence: ${livePage.title}` : `Confluence #${chg.sourceId}`,
-        ...(versionDetail ? { detail: versionDetail } : {}),
+        ...(combinedDetail ? { detail: combinedDetail } : {}),
         ...(chg.capturedVersion !== undefined ? { capturedVersion: chg.capturedVersion } : {}),
         ...(chg.currentVersion !== undefined ? { currentVersion: chg.currentVersion } : {}),
         capturedFingerprint: oldPage ? shortHash(oldPage[chg.field]) : null,
@@ -181,8 +231,10 @@ function enrichReport({
       includedFields: [
         'summary',
         'description(structuralADF)',
+        'parentWorkItem(summary,status)',
+        'subtasks(summary,status)',
         'directBlockingDependencies(summary,status,description)',
-        'linkedConfluencePages(title,status,version)',
+        'linkedConfluencePages(title,status,version,structuralADF)',
       ],
       excludedByDesign: [
         'comments',
@@ -193,15 +245,19 @@ function enrichReport({
         'nonBlockingLinks',
       ],
       adfSectionCount: liveView.anchor.adfSections?.length ?? 0,
+      hasReadableParent: Boolean(liveView.parent),
+      readableSubtaskCount: liveView.subtasks?.length ?? 0,
       readableBlockingCount: liveView.dependencies.length,
       readableConfluenceCount: liveView.confluencePages?.length ?? 0,
       ignoredNonBlockingCount: liveView.anchor.ignoredNonBlockingCount,
       maxDependencies: LIMITS.MAX_DEPENDENCIES,
+      maxSubtasks: LIMITS.MAX_SUBTASKS,
       maxConfluencePages: LIMITS.MAX_CONFLUENCE_PAGES,
       complete: !hasUnavailableReason,
     },
     changes: readableChanges,
     structuralDiff: coreResult.structuralDiff || null,
+    confluenceDiffs: coreResult.confluenceDiffs || null,
     reasonCodes: [...coreResult.reasonCodes],
     recommendation: RECOMMENDATIONS[coreResult.status] || RECOMMENDATIONS[STATES.UNKNOWN],
     ...(hasUnavailableReason ? { unavailableNotice: 'Some captured context is unavailable.' } : {}),
@@ -234,6 +290,18 @@ function enrichReport({
     const changedAnchorFields = new Set(
       readableChanges.filter((c) => c.kind === 'anchor').map((c) => c.field)
     );
+    const parentChangedFields = readableChanges
+      .filter((c) => c.kind === 'parent')
+      .map((c) => c.field);
+
+    const changedSubFieldsById = new Map();
+    for (const c of readableChanges) {
+      if (c.kind === 'subtask' && c.sourceId) {
+        if (!changedSubFieldsById.has(c.sourceId)) changedSubFieldsById.set(c.sourceId, []);
+        changedSubFieldsById.get(c.sourceId).push(c.field);
+      }
+    }
+
     const changedDepFieldsById = new Map();
     for (const c of readableChanges) {
       if (c.kind === 'dependency' && c.sourceId) {
@@ -241,6 +309,7 @@ function enrichReport({
         changedDepFieldsById.get(c.sourceId).push(c.field);
       }
     }
+
     const changedConfFieldsById = new Map();
     for (const c of readableChanges) {
       if (c.kind === 'confluence' && c.sourceId) {
@@ -264,12 +333,30 @@ function enrichReport({
         summaryChanged: changedAnchorFields.has('summary'),
         descriptionChanged: changedAnchorFields.has('description'),
         dependencySetChanged: changedAnchorFields.has('dependencySet'),
+        subtaskSetChanged: changedAnchorFields.has('subtaskSet'),
+        parentLinkChanged: changedAnchorFields.has('parentLink'),
         confluenceSetChanged: changedAnchorFields.has('confluenceSet'),
         capturedSummaryFingerprint: snapshot ? shortHash(snapshot.anchor.summaryHash) : null,
         currentSummaryFingerprint: shortHash(currentSnapshotLike.anchor.summaryHash),
-        capturedDescriptionFingerprint: snapshot ? shortHash(snapshot.anchor.descriptionHash) : null,
+        capturedDescriptionFingerprint: snapshot
+          ? shortHash(snapshot.anchor.descriptionHash)
+          : null,
         currentDescriptionFingerprint: shortHash(currentSnapshotLike.anchor.descriptionHash),
       },
+      parent: liveView.parent
+        ? {
+            ...liveView.parent,
+            isNewSinceCheckpoint: Boolean(
+              snapshot && (!snapshot.parent || snapshot.parent.id !== liveView.parent.id)
+            ),
+            changedFields: parentChangedFields,
+          }
+        : null,
+      subtasks: (liveView.subtasks || []).map((st) => ({
+        ...st,
+        isNewSinceCheckpoint: snapshot ? !oldSubMap.has(st.id) : false,
+        changedFields: changedSubFieldsById.get(st.id) || [],
+      })),
       dependencies: liveView.dependencies.map((d) => ({
         id: d.id,
         key: d.key,
@@ -289,6 +376,8 @@ function enrichReport({
           capturedVersionNumber: prev ? prev.versionNumber : null,
           status: p.status,
           webui: p.webui,
+          adfSectionCount: p.adfSectionCount ?? 0,
+          structuralDiff: coreResult.confluenceDiffs?.[p.id] || null,
           isNewSinceCheckpoint: snapshot ? !oldConfMap.has(p.id) : false,
           changedBadges: changedConfFieldsById.get(p.id) || [],
         };
@@ -311,6 +400,16 @@ async function mapWithConcurrency(items, concurrency, worker) {
   });
   await Promise.all(lanes);
   return results;
+}
+
+function collectBaselineJiraIds(snapshot) {
+  if (!snapshot) return [];
+  const ids = [...(snapshot.dependencies || []).map((d) => d.id)];
+  if (snapshot.parent?.id) ids.push(snapshot.parent.id);
+  for (const st of snapshot.subtasks || []) {
+    if (st?.id) ids.push(st.id);
+  }
+  return ids;
 }
 
 export function createCheckpointService({
@@ -347,10 +446,6 @@ export function createCheckpointService({
     };
   }
 
-  function safeSlotOrThrow(slot) {
-    return normalizeSlotName(slot);
-  }
-
   return {
     async checkContext({
       principal,
@@ -366,12 +461,10 @@ export function createCheckpointService({
       let cleanSlot;
       try {
         cleanPrincipal = ensurePrincipal(principal);
-        cleanSlot = safeSlotOrThrow(slot);
+        cleanSlot = normalizeSlotName(slot);
       } catch (err) {
         const code =
-          err instanceof ValidationError
-            ? err.code
-            : REASON_CODES.UNTRUSTED_CONTEXT;
+          err instanceof ValidationError ? err.code : REASON_CODES.UNTRUSTED_CONTEXT;
         return buildUnavailableReport({
           checkedAt,
           slot: typeof slot === 'string' ? slot : 'default',
@@ -397,8 +490,7 @@ export function createCheckpointService({
         });
       }
 
-      const previousDepIds =
-        preloadedRecord?.snapshot?.dependencies?.map((d) => d.id) || [];
+      const previousDepIds = collectBaselineJiraIds(preloadedRecord?.snapshot);
       const previousConfIds =
         preloadedRecord?.snapshot?.confluencePages?.map((p) => p.id) || [];
 
@@ -482,13 +574,16 @@ export function createCheckpointService({
         });
       }
 
-      // If entered via issueKey (e.g. MCP/Agent) and stored baseline had removed Jira/Confluence links, probe them
       let finalLive = firstLive;
       if (!preloadedRecord && storedRecord.snapshot) {
-        const currentDepIds = new Set(firstLive.contextInput.dependencies.map((d) => d.id));
-        const unprobedDeps = storedRecord.snapshot.dependencies
-          .map((d) => d.id)
-          .filter((id) => !currentDepIds.has(id));
+        const currentJiraIds = new Set([
+          ...firstLive.contextInput.dependencies.map((d) => d.id),
+          ...(firstLive.contextInput.parent ? [firstLive.contextInput.parent.id] : []),
+          ...(firstLive.contextInput.subtasks || []).map((s) => s.id),
+        ]);
+        const unprobedJira = collectBaselineJiraIds(storedRecord.snapshot).filter(
+          (id) => !currentJiraIds.has(id)
+        );
 
         const currentConfIds = new Set(
           (firstLive.contextInput.confluencePages || []).map((p) => p.id)
@@ -497,9 +592,9 @@ export function createCheckpointService({
           .map((p) => p.id)
           .filter((id) => !currentConfIds.has(id));
 
-        if (unprobedDeps.length > 0 || unprobedConf.length > 0) {
+        if (unprobedJira.length > 0 || unprobedConf.length > 0) {
           finalLive = await jiraAdapter.loadLiveContext(resolvedAnchorId, {
-            previousDependencyIds: unprobedDeps,
+            previousDependencyIds: unprobedJira,
             previousConfluenceIds: unprobedConf,
           });
           if (!finalLive.ok) {
@@ -574,12 +669,10 @@ export function createCheckpointService({
       let cleanSlot;
       try {
         cleanPrincipal = ensurePrincipal(principal);
-        cleanSlot = safeSlotOrThrow(slot);
+        cleanSlot = normalizeSlotName(slot);
       } catch (err) {
         const code =
-          err instanceof ValidationError
-            ? err.code
-            : REASON_CODES.UNTRUSTED_CONTEXT;
+          err instanceof ValidationError ? err.code : REASON_CODES.UNTRUSTED_CONTEXT;
         return {
           ok: false,
           errorCode: code,
@@ -604,7 +697,6 @@ export function createCheckpointService({
         };
       }
 
-      // Fast pre-check before hitting Jira when numeric trustedAnchorId is already known
       if (trustedAnchorId && isValidIssueId(String(trustedAnchorId))) {
         const preExisting = await store.get({
           ...cleanPrincipal,
@@ -684,7 +776,8 @@ export function createCheckpointService({
           }
         );
       } catch (err) {
-        const errCode = err instanceof StoreSecurityError ? err.code : REASON_CODES.INCOMPLETE_CONTEXT;
+        const errCode =
+          err instanceof StoreSecurityError ? err.code : REASON_CODES.INCOMPLETE_CONTEXT;
         return {
           ok: false,
           errorCode: errCode,
@@ -734,7 +827,7 @@ export function createCheckpointService({
       let cleanSlot;
       try {
         cleanPrincipal = ensurePrincipal(principal);
-        cleanSlot = safeSlotOrThrow(slot);
+        cleanSlot = normalizeSlotName(slot);
       } catch {
         return {
           ok: false,
@@ -759,7 +852,6 @@ export function createCheckpointService({
       }
 
       const anchorId = String(trustedAnchorId);
-      // Resolve live projectKey if not supplied so project radar index stays clean
       let resolvedProjKey = projectKey;
       if (!resolvedProjKey) {
         const liveProbe = await jiraAdapter.loadLiveContext(anchorId);
@@ -786,14 +878,11 @@ export function createCheckpointService({
       return { ok: true, slot: cleanSlot, report };
     },
 
-    /**
-     * Project-wide live sweep for `jira:projectPage` ("Context Drift Radar") & MCP `list-project-checkpoints`.
-     * Re-verifies all tracked checkpoints in a project under caller's live asUser() permissions.
-     */
     async sweepProjectCheckpoints({
       principal,
       projectKey,
       actorSource = 'RADAR',
+      includeDiscoveredUntracked = true,
     }) {
       const sweptAt = nowIso();
       let cleanPrincipal;
@@ -805,6 +894,7 @@ export function createCheckpointService({
           errorCode: REASON_CODES.UNTRUSTED_CONTEXT,
           sweptAt,
           items: [],
+          untrackedItems: [],
         };
       }
 
@@ -814,6 +904,7 @@ export function createCheckpointService({
           errorCode: REASON_CODES.INCOMPLETE_CONTEXT,
           sweptAt,
           items: [],
+          untrackedItems: [],
         };
       }
 
@@ -857,23 +948,31 @@ export function createCheckpointService({
             detail: c.detail || null,
           })),
           structuralSectionChanges:
-            report.structuralDiff?.sectionDiffs?.map(
-              (s) => s.liveHeading || s.changeType
-            ) || [],
+            report.structuralDiff?.sectionDiffs?.map((s) => s.liveHeading || s.changeType) || [],
           blockingCount: report.scope?.readableBlockingCount ?? 0,
+          subtaskCount: report.scope?.readableSubtaskCount ?? 0,
           confluenceCount: report.scope?.readableConfluenceCount ?? 0,
           reasonCodes: report.reasonCodes,
           receiptId: report.merkle?.receiptId || null,
         };
       });
 
-      // Filter out entries where baseline was already deleted (`NO_CHECKPOINT`)
       const activeItems = verifiedItems.filter((it) => it.status !== STATES.NONE);
+      const trackedAnchorSet = new Set(activeItems.map((it) => it.anchorId).filter(Boolean));
+
+      let untrackedItems = [];
+      if (includeDiscoveredUntracked && typeof jiraAdapter.searchProjectActiveIssues === 'function') {
+        const discovered = await jiraAdapter.searchProjectActiveIssues(cleanProjectKey, {
+          maxResults: 15,
+        });
+        untrackedItems = discovered.filter((d) => !trackedAnchorSet.has(d.anchorId));
+      }
 
       const summary = {
         projectKey: cleanProjectKey,
         sweptAt,
         totalTracked: activeItems.length,
+        discoveredUntrackedCount: untrackedItems.length,
         unchangedCount: activeItems.filter((i) => i.status === STATES.SAME).length,
         reviewRequiredCount: activeItems.filter((i) => i.status === STATES.CHANGED).length,
         cannotVerifyCount: activeItems.filter((i) => i.status === STATES.UNKNOWN).length,
@@ -889,34 +988,43 @@ export function createCheckpointService({
         `- **Swept At**: \`${sweptAt}\``,
         `- **Active Personal Checkpoints**: \`${summary.totalTracked}\` (\`${summary.unchangedCount}\` Unchanged · \`${summary.reviewRequiredCount}\` Review Required · \`${summary.cannotVerifyCount}\` Cannot Verify)`,
         `- **Context Freshness Score**: \`${summary.freshnessRatePercent}%\``,
+        `- **Untracked Active Project Issues**: \`${summary.discoveredUntrackedCount}\``,
         ``,
       ];
 
       if (activeItems.length > 0) {
         markdownLines.push(
-          `| Issue | Slot | Status | Blockers | Confluence Specs | Drift / Reason |`,
-          `|---|---|---|---|---|---|`
+          `| Issue | Slot | Status | Blockers | Subtasks | Confluence Specs | Drift / Reason |`,
+          `|---|---|---|---|---|---|---|`
         );
         for (const item of activeItems) {
           const keyLabel = item.issueKey || '(Restricted)';
           const note =
             item.changes.length > 0
-              ? item.changes.map((c) => `${c.sourceKey || keyLabel}:${c.field}${c.detail ? `(${c.detail})` : ''}`).join(', ')
+              ? item.changes
+                  .map(
+                    (c) =>
+                      `${c.sourceKey || keyLabel}:${c.field}${c.detail ? `(${c.detail})` : ''}`
+                  )
+                  .join(', ')
               : item.reasonCodes.length > 0
               ? item.reasonCodes.join(', ')
               : 'Verified match';
           markdownLines.push(
-            `| \`${keyLabel}\` | \`${item.slot}\` | **${item.status}** | ${item.blockingCount} | ${item.confluenceCount} | ${note} |`
+            `| \`${keyLabel}\` | \`${item.slot}\` | **${item.status}** | ${item.blockingCount} | ${item.subtaskCount} | ${item.confluenceCount} | ${note} |`
           );
         }
       } else {
-        markdownLines.push(`_No active checkpoints captured in project \`${cleanProjectKey}\` for your account._`);
+        markdownLines.push(
+          `_No active checkpoints captured in project \`${cleanProjectKey}\` yet._`
+        );
       }
 
       return {
         ok: true,
         summary,
         items: activeItems,
+        untrackedItems,
         markdownReport: markdownLines.join('\n'),
       };
     },

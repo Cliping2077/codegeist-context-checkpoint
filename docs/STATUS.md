@@ -1,21 +1,21 @@
-# Engineering Status & Audit Log (`docs/STATUS.md`)
+# Engineering Status & Live Cloud Audit Log (`docs/STATUS.md`)
 
-Last updated: `2026-12-14` (UTC) · Edition: **v2.0 Full-Stack Cross-Product Championship Architecture**
+Last updated: `2026-12-14T06:45:00Z` · Edition: **v3.0 Championship Release (Live Cloud Verified)**
 
-## 1. Local Environment
-- **OS**: Windows (PowerShell 5.1) · **Node.js**: `v24.18.0` · **npm**: `11.16.0` · **Git**: `2.42.0.windows.2` · **Free Disk**: `35.1 GB`
-- **CLI Engine Note**: Before running global `@forge/cli@16.1.0` (`engines.node: "^22.23.4 || ^24.22.1 || >=26.12.1"`), run `winget upgrade OpenJS.NodeJS.LTS` so Node 24 LTS is `>= 24.22.1`.
+## 1. Live Atlassian Cloud Deployment & Verification Summary
+- [x] **Forge Developer Space**: `Codegeist-2026-Space` (`f85dae0d-f8fd-4391-8b12-5df6b4fb8a3a`)
+- [x] **Registered App ARI**: `ari:cloud:ecosystem::app/66607ee2-c51e-4fe6-8624-8173eb44f9ef`
+- [x] **Runs on Atlassian Eligibility**: Confirmed on both `development` (`[2.3.0]`) and `production` (`[2.2.0]`) — zero external egress, 100% Forge-hosted compute & KVS storage.
+- [x] **Live Cloud Demo Site**: `https://one-atlas-xgel.atlassian.net` (Installed on both Jira & Confluence, Installation ID `2147133a-2dd9-4136-9f2b-28488fce0a4c`).
+- [x] **Live Cross-Product E2E Verified**:
+  - Confluence PRD `#4227350` (`Invoice Export Architecture PRD`, `v1 -> v2`, AST section `"Webhook Retry Policy"` pinpointed live!)
+  - Jira Project `CHK` (`CHK-1` blocker reopened `完成 -> 进行中`, `CHK-2` anchor AST section `"Acceptance Criteria"` pinpointed live, `CHK-3` JQL auto-discovered live!)
+  - Native Rovo Agent **`Context Sentinel`** tested live in Rovo Chat across `capture-context-checkpoint`, `check-context-checkpoint`, `get-handoff-receipt` (`CCP-V3-FA42243DCF55` -> `CCP-V3-7D9274C0477A`), and `list-project-checkpoints`!
+  - Offline Git/CI Merkle Verifier (`cli/verify-receipt.mjs`) tested directly against the real live-cloud `ccp-receipt-v3` receipt!
+  - `forge logs -e development`: **0 errors, 0 leaked PII/tokens**.
+- [x] **Refreshed Production Judge Installation Link (`2026-12-14 06:23:05 UTC`)**: Saved in `docs/INSTALL.md` and `docs/DEVPOST_SUBMISSION_READY.md`.
 
-## 2. Delivered 4-Module Architecture (100% Local Verified)
-1. **`jira:issuePanel` (`Context Checkpoint`)**: 4-tab Custom UI cockpit (`Scope & Structural Diff`, `Topology Graph` native SVG, `Agent Handoff & PR Receipt`, `Audit Ledger`), multi-slot baselines (`default`, `coding-agent`, `pre-pr`, `qa-handoff`), light/dark `--ds-*` tokens via `view.theme.enable()`, zero inline styles/scripts (strict Forge CSP).
-2. **`jira:projectPage` (`Context Drift Radar`)**: Project-wide live sweep dashboard with KPI cards, filterable drift table, restricted-issue redaction, and Markdown Sprint Readiness Report exporter.
-3. **`rovo:mcp` (`Context Checkpoint MCP`)**: 4 typed Forge actions (`capture-context-checkpoint`, `check-context-checkpoint`, `list-project-checkpoints`, `get-handoff-receipt`).
-4. **`rovo:agent` (`Context Sentinel`)**: Native Rovo Agent wired to the 4 deterministic actions with anti-prompt-injection instructions and 4 conversation starters.
-5. **Cross-Product Confluence + Structural ADF + Merkle Proofs**: `app.compatibility` (`jira: required: true, confluence: required: false`), `api.asUser().requestConfluence` (`read:page:confluence`), ADF heading/checklist/codeBlock/table/link profiler, and binary SHA-256 Merkle inclusion proofs.
-6. **Automated Verification**: `43 / 43` tests passing (`npm test`), `0` errors in `@forge/manifest@13.10.0` `FullValidationProcessor` (`npm run lint:manifest`), `36 / 36` exact matches in cross-product synthetic benchmark (`npm run benchmark`).
-
-## 3. Pending Owner Cloud Gates (Never Faked)
-- [ ] `winget upgrade OpenJS.NodeJS.LTS` + `npm install -g @forge/cli`
-- [ ] `forge login` + `forge register "Context Checkpoint"` + `forge deploy` + `forge install` on free Jira+Confluence dev site
-- [ ] Live E2E verification (Issue Cockpit, Confluence spec version drift, Project Drift Radar, Rovo Agent / Rovo Studio MCP, 2-account permission test)
-- [ ] `forge deploy -e production` + enable Distribution Link + record 4-min YouTube video (`docs/DEMO_VIDEO_SCRIPT.md`) + submit Devpost (`docs/DEVPOST_SUBMISSION_READY.md`) before `2026-12-22 12:00 PST`.
+## 2. Final Human-Only Submission Steps Remaining
+1. **Record `< 5 min` Public YouTube Demo Video**: Your live site `https://one-atlas-xgel.atlassian.net/browse/CHK-2` is ALREADY seeded and ready to record following `docs/DEMO_VIDEO_SCRIPT.md`!
+2. **Submit on Devpost (`https://codegeist2026.devpost.com/`)**: Paste `docs/DEVPOST_SUBMISSION_READY.md` + your YouTube link before **`2026-12-22 12:00 PST` (Beijing Time `2026-12-23 04:00`)**.
+3. **Security Hygiene Reminder**: Rotate/revoke any API token previously pasted into chat at `https://id.atlassian.com/manage-profile/security/api-tokens` once finished deploying.

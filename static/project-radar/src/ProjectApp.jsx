@@ -17,13 +17,43 @@ function formatTime(iso) {
   return d.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
 }
 
+async function copyTextSafe(text) {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', 'readonly');
+    ta.className = 'cp-sr-copy';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  return false;
+}
+
 export default function ProjectApp({
   bridge = { invoke, view, router },
   initialData = null,
 }) {
   const [data, setData] = useState(initialData);
   const [busy, setBusy] = useState(!initialData);
-  const [filter, setFilter] = useState('ALL'); // 'ALL' | 'REVIEW_REQUIRED' | 'CANNOT_VERIFY' | 'UNCHANGED'
+  const [filter, setFilter] = useState('ALL');
+  const [quickKey, setQuickKey] = useState('');
   const [errorMsg, setErrorMsg] = useState(null);
   const [copiedMsg, setCopiedMsg] = useState(null);
   const [showMarkdown, setShowMarkdown] = useState(false);
@@ -35,31 +65,76 @@ export default function ProjectApp({
     }
   }, [bridge]);
 
-  const runSweep = useCallback(async () => {
+  const runExclusive = useCallback(async (fn) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await bridge.invoke('sweepProject', {});
-      if (res?.ok) {
-        setData(res);
-      } else {
-        setErrorMsg('Unable to sweep project checkpoints under your current Jira permissions.');
-      }
+      await fn();
     } catch {
       setErrorMsg('Failed to contact the Context Drift Radar Forge resolver.');
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
-  }, [bridge]);
+  }, []);
+
+  const runSweep = useCallback(
+    () =>
+      runExclusive(async () => {
+        const res = await bridge.invoke('sweepProject', {});
+        if (res?.ok) {
+          setData(res);
+        } else {
+          setErrorMsg('Unable to sweep project checkpoints under your current Jira permissions.');
+        }
+      }),
+    [bridge, runExclusive]
+  );
 
   useEffect(() => {
     if (!initialData) {
       runSweep();
     }
   }, [initialData, runSweep]);
+
+  const handleCaptureSingle = (issueKey) =>
+    runExclusive(async () => {
+      const res = await bridge.invoke('captureIssueFromRadar', {
+        issueKey,
+        slot: 'default',
+        confirmReplace: false,
+      });
+      if (res?.ok) {
+        setData(res);
+        setQuickKey('');
+        setCopiedMsg(`Captured baseline for ${issueKey} (slot: default).`);
+        setTimeout(() => setCopiedMsg(null), 3000);
+      } else {
+        setErrorMsg(res?.message || `Could not capture baseline for ${issueKey}.`);
+      }
+    });
+
+  const handleBatchCaptureAll = () => {
+    const keys = (data?.untrackedItems || []).map((u) => u.issueKey).filter(Boolean);
+    if (keys.length === 0) return;
+    runExclusive(async () => {
+      const res = await bridge.invoke('batchCaptureUntracked', {
+        issueKeys: keys,
+        slot: 'default',
+      });
+      if (res?.ok) {
+        setData(res);
+        setCopiedMsg(
+          `Batch captured ${res.batchCapturedCount ?? keys.length} active project baseline(s).`
+        );
+        setTimeout(() => setCopiedMsg(null), 3000);
+      } else {
+        setErrorMsg('Batch capture could not complete under current permissions.');
+      }
+    });
+  };
 
   const handleOpenIssue = (key) => {
     if (!key || !VALID_JIRA_KEY.test(key)) return;
@@ -70,17 +145,18 @@ export default function ProjectApp({
 
   const handleCopyReport = async () => {
     if (!data?.markdownReport) return;
-    try {
-      await navigator.clipboard.writeText(data.markdownReport);
+    const ok = await copyTextSafe(data.markdownReport);
+    if (ok) {
       setCopiedMsg('Copied Sprint Context Readiness Markdown report to clipboard.');
       setTimeout(() => setCopiedMsg(null), 2500);
-    } catch {
+    } else {
       setShowMarkdown(true);
     }
   };
 
   const summary = data?.summary;
   const allItems = data?.items || [];
+  const untrackedItems = data?.untrackedItems || [];
   const filteredItems =
     filter === 'ALL' ? allItems : allItems.filter((it) => it.status === filter);
 
@@ -102,6 +178,16 @@ export default function ProjectApp({
           >
             {busy ? 'Sweeping Live Context…' : 'Sweep & Re-verify All'}
           </button>
+          {untrackedItems.length > 0 && (
+            <button
+              type="button"
+              className="cp-btn"
+              disabled={busy}
+              onClick={handleBatchCaptureAll}
+            >
+              Batch Capture {untrackedItems.length} Untracked
+            </button>
+          )}
           <button
             type="button"
             className="cp-btn"
@@ -125,7 +211,7 @@ export default function ProjectApp({
         <div className="cp-timestamps">
           <span>Last live sweep: {formatTime(summary.sweptAt)}</span>
           <span>
-            Verifies every tracked Jira issue, direct blocking dependency, and linked Confluence spec in real time.
+            Verifies tracked Jira issues, parent/subtasks, direct blockers, and linked Confluence AST specs in parallel.
           </span>
         </div>
       )}
@@ -147,7 +233,9 @@ export default function ProjectApp({
           <div className="cp-kpi-card">
             <span className="cp-kpi-label">Active Checkpoints</span>
             <span className="cp-kpi-value">{summary.totalTracked}</span>
-            <span className="cp-row-meta">Across named agent &amp; dev slots</span>
+            <span className="cp-row-meta">
+              {untrackedItems.length} untracked project issue(s) discovered
+            </span>
           </div>
           <div className="cp-kpi-card">
             <span className="cp-kpi-label">Verified Fresh</span>
@@ -157,7 +245,7 @@ export default function ProjectApp({
           <div className="cp-kpi-card">
             <span className="cp-kpi-label">Review Required (Drifted)</span>
             <span className="cp-kpi-value">{summary.reviewRequiredCount}</span>
-            <span className="cp-row-meta">Spec, ADF section, blocker, or Confluence drift</span>
+            <span className="cp-row-meta">ADF section, hierarchy, blocker, or Confluence drift</span>
           </div>
           <div className="cp-kpi-card">
             <span className="cp-kpi-label">Cannot Verify / Expired</span>
@@ -167,9 +255,9 @@ export default function ProjectApp({
         </section>
       )}
 
-      <div className="cp-slotbar" role="toolbar" aria-label="Filter checkpoints by verification state">
-        <span className="cp-row-meta">Filter by state:</span>
+      <div className="cp-slotbar" role="toolbar" aria-label="Filter and quick capture">
         <div className="cp-slot-pills">
+          <span className="cp-row-meta">Filter:</span>
           {[
             ['ALL', `All (${allItems.length})`],
             ['REVIEW_REQUIRED', `Review Required (${summary?.reviewRequiredCount ?? 0})`],
@@ -185,6 +273,25 @@ export default function ProjectApp({
               {label}
             </button>
           ))}
+        </div>
+
+        <div className="cp-actions">
+          <input
+            type="text"
+            className="cp-input"
+            placeholder={summary?.projectKey ? `${summary.projectKey}-1` : 'PROJ-1'}
+            value={quickKey}
+            onChange={(e) => setQuickKey(e.target.value)}
+            aria-label="Quick capture issue key"
+          />
+          <button
+            type="button"
+            className="cp-btn"
+            disabled={busy || !VALID_JIRA_KEY.test(quickKey.trim())}
+            onClick={() => handleCaptureSingle(quickKey.trim().toUpperCase())}
+          >
+            Quick Capture Baseline
+          </button>
         </div>
       </div>
 
@@ -203,10 +310,10 @@ export default function ProjectApp({
         <table className="cp-table">
           <thead>
             <tr>
-              <th>Work Item</th>
+              <th>Tracked Work Item</th>
               <th>Slot</th>
               <th>Verification State</th>
-              <th>Connected Scope</th>
+              <th>Connected Graph</th>
               <th>Detected Drift / Fail-Closed Reason</th>
               <th>Merkle Receipt</th>
             </tr>
@@ -219,8 +326,8 @@ export default function ProjectApp({
             ) : filteredItems.length === 0 ? (
               <tr>
                 <td colSpan={6}>
-                  No checkpoints match this filter. Capture checkpoints from any Jira issue panel or via the{' '}
-                  <code>capture-context-checkpoint</code> Rovo MCP tool.
+                  No tracked checkpoints match this filter yet. Capture any discovered project issue below in one click, or use{' '}
+                  <code>capture-context-checkpoint</code> via Rovo MCP.
                 </td>
               </tr>
             ) : (
@@ -256,7 +363,7 @@ export default function ProjectApp({
                     </td>
                     <td>
                       <div className="cp-row-meta">
-                        {it.blockingCount} blocker(s) · {it.confluenceCount} Confluence spec(s)
+                        {it.blockingCount} blocker(s) · {it.subtaskCount || 0} subtask(s) · {it.confluenceCount} Confluence spec(s)
                       </div>
                     </td>
                     <td>
@@ -290,6 +397,48 @@ export default function ProjectApp({
           </tbody>
         </table>
       </div>
+
+      {untrackedItems.length > 0 && (
+        <section className="cp-section" aria-label="Discovered untracked project work items">
+          <div className="cp-section-header">
+            <span>Discovered Active Project Work Items (No Baseline Yet: {untrackedItems.length})</span>
+            <span className="cp-hash">Live JQL Auto-Discovery via asUser()</span>
+          </div>
+          {untrackedItems.map((u) => (
+            <div className="cp-row" key={u.anchorId}>
+              <div className="cp-row-top">
+                <span className="cp-row-label">
+                  <button
+                    type="button"
+                    className="cp-btn-link"
+                    onClick={() => handleOpenIssue(u.issueKey)}
+                  >
+                    {u.issueKey}
+                  </button>
+                  {u.statusName && (
+                    <span className="cp-lozenge cp-lozenge-none">{u.statusName}</span>
+                  )}
+                  {u.parentKey && (
+                    <span className="cp-row-meta">(Parent: {u.parentKey})</span>
+                  )}
+                  <span className="cp-row-meta">
+                    · {u.blockingCount} blocker(s) · {u.subtaskCount} subtask(s)
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="cp-btn"
+                  disabled={busy}
+                  onClick={() => handleCaptureSingle(u.issueKey)}
+                >
+                  Capture Baseline
+                </button>
+              </div>
+              <div className="cp-row-meta">{u.summary}</div>
+            </div>
+          ))}
+        </section>
+      )}
 
       <p className="cp-footnote">
         Privacy invariant: Project Drift Radar stores only numeric issue IDs and slot timestamps in Forge KVS. Live summaries and statuses are fetched on demand via asUser(); restricted items never leak historical titles.

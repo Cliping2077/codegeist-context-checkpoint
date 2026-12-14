@@ -1,0 +1,21 @@
+# GitHub Actions Gate: Verify Context Checkpoint SHA-256 Merkle Receipt on Pull Requests
+# Zero Atlassian credentials required in GitHub Secrets — 100% offline cryptographic verification.
+name: Context Checkpoint Verification Gate
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  verify-context-receipt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify PR Merkle Receipt (Freshness <= 4 hours)
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf "%s" "$PR_BODY" | node cli/verify-receipt.mjs --max-age-minutes 240

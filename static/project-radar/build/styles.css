@@ -628,3 +628,22 @@ body {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.cp-sr-copy {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cp-input {
+  appearance: none;
+  border: 1px solid var(--cp-border-bold);
+  border-radius: 3px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background-color: var(--cp-surface);
+  color: var(--cp-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}

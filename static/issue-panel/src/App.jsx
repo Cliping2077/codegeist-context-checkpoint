@@ -43,15 +43,72 @@ function truncateText(str, max = 22) {
   return str.length > max ? `${str.slice(0, max - 1)}…` : str;
 }
 
+async function copyTextSafe(text) {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to iframe-compatible execCommand fallback
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', 'readonly');
+    ta.className = 'cp-sr-copy';
+    document.body.appendChild(ta);
+    ta.select();
+    let copied = false;
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    document.body.removeChild(ta);
+    return copied;
+  }
+  return false;
+}
+
 function ConnectedTopologySvg({ report, issueKey }) {
   const anchor = report?.liveView?.anchor;
+  const parent = report?.liveView?.parent || null;
+  const subtasks = report?.liveView?.subtasks || [];
   const deps = report?.liveView?.dependencies || [];
   const confPages = report?.liveView?.confluencePages || [];
   if (!anchor) return null;
 
   const inbound = deps.filter((d) => d.direction.includes('is blocked by')).slice(0, 5);
   const outbound = deps.filter((d) => !d.direction.includes('is blocked by')).slice(0, 5);
-  const specs = confPages.slice(0, 3);
+  const topNodes = [
+    ...(parent
+      ? [
+          {
+            kind: 'parent',
+            id: `parent-${parent.id}`,
+            title: `Parent: ${parent.key || `#${parent.id}`}`,
+            sub: `${parent.statusName} · ${truncateText(parent.summary, 14)}`,
+            drifted:
+              anchor.parentLinkChanged ||
+              parent.isNewSinceCheckpoint ||
+              parent.changedFields?.length > 0,
+          },
+        ]
+      : []),
+    ...confPages.slice(0, 3).map((pg) => ({
+      kind: 'conf',
+      id: `conf-${pg.id}`,
+      title: truncateText(`Spec: ${pg.title}`, 21),
+      sub:
+        pg.capturedVersionNumber && pg.capturedVersionNumber !== pg.versionNumber
+          ? `Confluence v${pg.capturedVersionNumber} → v${pg.versionNumber}`
+          : `Confluence v${pg.versionNumber} (${pg.adfSectionCount || 0} sec)`,
+      drifted: pg.isNewSinceCheckpoint || pg.changedBadges?.length > 0,
+    })),
+  ];
+  const bottomSubs = subtasks.slice(0, 3);
 
   const anchorStatusMeta = STATUS_META[report.status] || STATUS_META.CANNOT_VERIFY;
   const anchorDrifted = anchor.summaryChanged || anchor.descriptionChanged;
@@ -62,61 +119,57 @@ function ConnectedTopologySvg({ report, issueKey }) {
       ? 'cp-svg-node-changed'
       : anchorStatusMeta.svgNodeClass;
 
-  const centerX = 240;
-  const centerY = 140;
-  const boxW = 140;
-  const boxH = 48;
+  const centerX = 245;
+  const centerY = 132;
+  const boxW = 150;
+  const boxH = 50;
 
   return (
     <div className="cp-topology-wrap">
       <svg
         className="cp-topology-svg"
-        viewBox="0 0 620 270"
+        viewBox="0 0 640 310"
         role="img"
-        aria-label="Connected Jira and Confluence context topology diagram"
+        aria-label="Connected Jira hierarchy, blockers, and Confluence specification topology"
       >
-        {/* Linked Confluence Spec Pages (Top Tier) */}
-        {specs.map((pg, idx) => {
-          const total = specs.length;
-          const spacing = 175;
-          const startX = 310 - ((total - 1) * spacing) / 2 - 75;
+        {/* Top Tier: Parent Epic/Story + Linked Confluence Specs */}
+        {topNodes.map((tn, idx) => {
+          const spacing = 156;
+          const startX = 320 - ((topNodes.length - 1) * spacing) / 2 - 73;
           const x = startX + idx * spacing;
-          const y = 16;
-          const drifted = pg.isNewSinceCheckpoint || pg.changedBadges?.length > 0;
+          const y = 14;
           return (
-            <g key={`conf-${pg.id}`}>
+            <g key={tn.id}>
               <line
-                x1={x + 75}
+                x1={x + 73}
                 y1={y + 42}
                 x2={centerX + boxW / 2}
                 y2={centerY}
-                className={drifted ? 'cp-svg-edge-changed' : 'cp-svg-edge'}
+                className={tn.drifted ? 'cp-svg-edge-changed' : 'cp-svg-edge'}
               />
               <rect
                 x={x}
                 y={y}
-                width="150"
+                width="146"
                 height="42"
                 rx="4"
-                className={drifted ? 'cp-svg-node-changed' : 'cp-svg-node-info'}
+                className={tn.drifted ? 'cp-svg-node-changed' : 'cp-svg-node-info'}
               />
               <text x={x + 8} y={y + 16} className="cp-svg-title">
-                {truncateText(`Spec: ${pg.title}`, 21)}
+                {tn.title}
               </text>
               <text x={x + 8} y={y + 31} className="cp-svg-sub">
-                {pg.capturedVersionNumber && pg.capturedVersionNumber !== pg.versionNumber
-                  ? `Confluence v${pg.capturedVersionNumber} → v${pg.versionNumber}`
-                  : `Confluence v${pg.versionNumber} (${pg.status})`}
+                {tn.sub}
               </text>
             </g>
           );
         })}
 
-        {/* Upstream Blockers (Left Tier: is blocked by) */}
+        {/* Left Tier: Upstream Blockers */}
         {inbound.map((dep, idx) => {
-          const stepY = Math.min(44, 180 / Math.max(1, inbound.length));
-          const startY = centerY + 24 - ((inbound.length - 1) * stepY) / 2 - 19;
-          const x = 16;
+          const stepY = Math.min(44, 175 / Math.max(1, inbound.length));
+          const startY = centerY + 25 - ((inbound.length - 1) * stepY) / 2 - 19;
+          const x = 14;
           const y = startY + idx * stepY;
           const drifted = dep.isNewSinceCheckpoint || dep.changedFields?.length > 0;
           return (
@@ -154,7 +207,7 @@ function ConnectedTopologySvg({ report, issueKey }) {
           );
         })}
 
-        {/* Center Anchor Issue Node */}
+        {/* Center Anchor Node */}
         <g>
           <rect
             x={centerX}
@@ -164,19 +217,61 @@ function ConnectedTopologySvg({ report, issueKey }) {
             rx="5"
             className={anchorNodeClass}
           />
-          <text x={centerX + 10} y={centerY + 19} className="cp-svg-title">
+          <text x={centerX + 10} y={centerY + 20} className="cp-svg-title">
             {`${issueKey || anchor.key || `#${anchor.id}`} (Anchor)`}
           </text>
-          <text x={centerX + 10} y={centerY + 35} className="cp-svg-sub">
+          <text x={centerX + 10} y={centerY + 36} className="cp-svg-sub">
             {`${STATUS_META[report.status]?.label || report.status} · ${anchor.adfSections?.length ?? 0} ADF sec`}
           </text>
         </g>
 
-        {/* Downstream Consumers (Right Tier: blocks) */}
+        {/* Bottom Tier: Direct Subtasks */}
+        {bottomSubs.map((st, idx) => {
+          const spacing = 160;
+          const startX = 320 - ((bottomSubs.length - 1) * spacing) / 2 - 73;
+          const x = startX + idx * spacing;
+          const y = 236;
+          const drifted = st.isNewSinceCheckpoint || st.changedFields?.length > 0;
+          return (
+            <g key={`sub-${st.id}`}>
+              <line
+                x1={centerX + boxW / 2}
+                y1={centerY + boxH}
+                x2={x + 73}
+                y2={y}
+                className={drifted ? 'cp-svg-edge-changed' : 'cp-svg-edge'}
+              />
+              <rect
+                x={x}
+                y={y}
+                width="146"
+                height="38"
+                rx="4"
+                className={
+                  drifted
+                    ? 'cp-svg-node-changed'
+                    : report.status === 'NO_CHECKPOINT'
+                    ? 'cp-svg-node-none'
+                    : 'cp-svg-node-same'
+                }
+              />
+              <text x={x + 8} y={y + 15} className="cp-svg-title">
+                {`Sub: ${st.key || `#${st.id}`} · ${truncateText(st.statusName, 8)}`}
+              </text>
+              <text x={x + 8} y={y + 29} className="cp-svg-sub">
+                {drifted
+                  ? `Drift: ${st.isNewSinceCheckpoint ? 'new subtask' : st.changedFields.join(',')}`
+                  : truncateText(st.summary, 20)}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Right Tier: Downstream Blocked Items */}
         {outbound.map((dep, idx) => {
-          const stepY = Math.min(44, 180 / Math.max(1, outbound.length));
-          const startY = centerY + 24 - ((outbound.length - 1) * stepY) / 2 - 19;
-          const x = 454;
+          const stepY = Math.min(44, 175 / Math.max(1, outbound.length));
+          const startY = centerY + 25 - ((outbound.length - 1) * stepY) / 2 - 19;
+          const x = 476;
           const y = startY + idx * stepY;
           const drifted = dep.isNewSinceCheckpoint || dep.changedFields?.length > 0;
           return (
@@ -214,9 +309,8 @@ function ConnectedTopologySvg({ report, issueKey }) {
           );
         })}
 
-        {/* Legend Footer inside SVG */}
-        <text x="16" y="256" className="cp-svg-sub">
-          Left: Upstream Blockers (is blocked by) · Top: Linked Confluence Specs · Center: Work Item · Right: Downstream (blocks)
+        <text x="14" y="298" className="cp-svg-sub">
+          Top: Parent &amp; Confluence Specs · Left: Blockers (is blocked by) · Center/Bottom: Issue &amp; Subtasks · Right: Downstream (blocks)
         </text>
       </svg>
     </div>
@@ -229,12 +323,12 @@ export default function App({
   initialIssueKey = null,
 }) {
   const [selectedSlot, setSelectedSlot] = useState(initialReport?.slot || 'default');
-  const [activeTab, setActiveTab] = useState('scope'); // 'scope' | 'topology' | 'handoff' | 'audit'
+  const [activeTab, setActiveTab] = useState('scope');
   const [report, setReport] = useState(initialReport);
   const [issueKey, setIssueKey] = useState(initialIssueKey);
   const [busyAction, setBusyAction] = useState(initialReport ? null : 'loading');
   const [errorMsg, setErrorMsg] = useState(null);
-  const [confirmMode, setConfirmMode] = useState(null); // 'replace' | 'delete' | null
+  const [confirmMode, setConfirmMode] = useState(null);
   const [showDescriptions, setShowDescriptions] = useState(Boolean(initialReport));
   const [copiedBanner, setCopiedBanner] = useState(null);
   const inFlightRef = useRef(false);
@@ -352,14 +446,13 @@ export default function App({
   };
 
   const handleCopyText = async (label, text) => {
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedBanner(`Copied ${label} to clipboard.`);
-      setTimeout(() => setCopiedBanner(null), 2500);
-    } catch {
-      setCopiedBanner(`Select and copy the ${label} text box below.`);
-    }
+    const ok = await copyTextSafe(text);
+    setCopiedBanner(
+      ok
+        ? `Copied ${label} to clipboard.`
+        : `Clipboard restricted by browser — select and copy from the ${label} box below.`
+    );
+    setTimeout(() => setCopiedBanner(null), 3000);
   };
 
   const activeStatus = report?.status || 'CANNOT_VERIFY';
@@ -372,10 +465,14 @@ export default function App({
       !report.reasonCodes?.includes('UNTRUSTED_CONTEXT'));
   const isBusy = busyAction !== null;
   const liveAnchor = report?.liveView?.anchor || null;
+  const liveParent = report?.liveView?.parent || null;
+  const liveSubtasks = report?.liveView?.subtasks || [];
   const liveDeps = report?.liveView?.dependencies || [];
   const liveConf = report?.liveView?.confluencePages || [];
   const capturedSlotSet = new Set((report?.availableSlots || []).map((s) => s.slot));
   const allSlotNames = Array.from(new Set([...PRESET_SLOTS, ...capturedSlotSet]));
+  const totalGraphNodes =
+    1 + (liveParent ? 1 : 0) + liveSubtasks.length + liveDeps.length + liveConf.length;
 
   return (
     <div className="cp-shell" aria-busy={isBusy}>
@@ -436,7 +533,6 @@ export default function App({
         </div>
       </header>
 
-      {/* Named Agent Baseline Slots */}
       <div className="cp-slotbar" role="navigation" aria-label="Baseline slots">
         <span className="cp-row-meta">Baseline Slot:</span>
         <div className="cp-slot-pills">
@@ -490,7 +586,7 @@ export default function App({
       {confirmMode === 'replace' && (
         <div className="cp-confirm-box" role="region" aria-label="Confirm checkpoint replacement">
           <p className="cp-confirm-text">
-            Replace slot &ldquo;{selectedSlot}&rdquo; with current readable Jira fields, ADF sections, blocking dependencies, and linked Confluence spec versions?
+            Replace slot &ldquo;{selectedSlot}&rdquo; with current readable Jira fields, ADF sections, parent/subtasks, blocking dependencies, and linked Confluence specs?
           </p>
           <div className="cp-actions">
             <button
@@ -563,7 +659,6 @@ export default function App({
               </div>
             )}
 
-            {/* Navigation Tabs */}
             <nav className="cp-tabs" aria-label="Context Checkpoint views">
               <button
                 type="button"
@@ -577,14 +672,14 @@ export default function App({
                 className={activeTab === 'topology' ? 'cp-tab cp-tab-active' : 'cp-tab'}
                 onClick={() => setActiveTab('topology')}
               >
-                Topology Graph ({1 + liveDeps.length + liveConf.length})
+                Topology Graph ({totalGraphNodes})
               </button>
               <button
                 type="button"
                 className={activeTab === 'handoff' ? 'cp-tab cp-tab-active' : 'cp-tab'}
                 onClick={() => setActiveTab('handoff')}
               >
-                Agent Handoff &amp; PR Receipt
+                Agent Handoff &amp; CI Receipt
               </button>
               <button
                 type="button"
@@ -595,11 +690,10 @@ export default function App({
               </button>
             </nav>
 
-            {/* TAB 1: Scope & Structural ADF / Confluence / Jira Diff */}
             {activeTab === 'scope' && liveAnchor && (
               <section className="cp-section" aria-label="Monitored context scope">
                 <div className="cp-section-header">
-                  <span>Connected Scope (Slot: {selectedSlot})</span>
+                  <span>Connected Work Graph (Slot: {selectedSlot})</span>
                   <button
                     type="button"
                     className="cp-btn-link"
@@ -689,7 +783,112 @@ export default function App({
                   )}
                 </div>
 
-                {/* Linked Confluence Specification Pages */}
+                {/* Parent Epic / Story (if present) */}
+                {liveParent && (
+                  <div className="cp-row">
+                    <div className="cp-row-top">
+                      <span className="cp-row-label">
+                        <span>Parent Epic / Story:</span>
+                        {liveParent.key ? (
+                          <button
+                            type="button"
+                            className="cp-btn-link"
+                            onClick={() => handleOpenIssue(liveParent.key)}
+                          >
+                            {liveParent.key}
+                          </button>
+                        ) : (
+                          <span>#{liveParent.id}</span>
+                        )}
+                        <span className="cp-lozenge cp-lozenge-none">{liveParent.statusName}</span>
+                      </span>
+                      <div className="cp-tag-list">
+                        {(liveAnchor.parentLinkChanged || liveParent.isNewSinceCheckpoint) && (
+                          <span className="cp-lozenge cp-lozenge-changed">Parent re-linked</span>
+                        )}
+                        {liveParent.changedFields?.map((f) => (
+                          <span className="cp-lozenge cp-lozenge-changed" key={f}>
+                            {f} changed
+                          </span>
+                        ))}
+                        {!liveAnchor.parentLinkChanged &&
+                          !liveParent.isNewSinceCheckpoint &&
+                          (!liveParent.changedFields || liveParent.changedFields.length === 0) &&
+                          report.status !== 'NO_CHECKPOINT' && (
+                            <span className="cp-lozenge cp-lozenge-same">Matched</span>
+                          )}
+                      </div>
+                    </div>
+                    <div className="cp-row-meta">{liveParent.summary}</div>
+                  </div>
+                )}
+
+                {/* Direct Subtasks (if present) */}
+                {liveSubtasks.length > 0 && (
+                  <>
+                    <div className="cp-row">
+                      <div className="cp-row-top">
+                        <span className="cp-row-label">
+                          Direct subtasks ({liveSubtasks.length}/{report.scope?.maxSubtasks ?? 10})
+                        </span>
+                        <span
+                          className={
+                            liveAnchor.subtaskSetChanged
+                              ? 'cp-lozenge cp-lozenge-changed'
+                              : report.status === 'NO_CHECKPOINT'
+                              ? 'cp-lozenge cp-lozenge-none'
+                              : 'cp-lozenge cp-lozenge-same'
+                          }
+                        >
+                          {liveAnchor.subtaskSetChanged
+                            ? 'Set changed'
+                            : report.status === 'NO_CHECKPOINT'
+                            ? 'Live'
+                            : 'Tracked'}
+                        </span>
+                      </div>
+                    </div>
+                    {liveSubtasks.map((st) => {
+                      const subDrifted = st.isNewSinceCheckpoint || st.changedFields?.length > 0;
+                      return (
+                        <div className="cp-row" key={`sub-row-${st.id}`}>
+                          <div className="cp-row-top">
+                            <span className="cp-row-label">
+                              {st.key ? (
+                                <button
+                                  type="button"
+                                  className="cp-btn-link"
+                                  onClick={() => handleOpenIssue(st.key)}
+                                >
+                                  {st.key}
+                                </button>
+                              ) : (
+                                <span>Subtask #{st.id}</span>
+                              )}
+                              <span className="cp-lozenge cp-lozenge-none">{st.statusName}</span>
+                            </span>
+                            <div className="cp-tag-list">
+                              {st.isNewSinceCheckpoint && (
+                                <span className="cp-lozenge cp-lozenge-changed">New subtask</span>
+                              )}
+                              {st.changedFields?.map((f) => (
+                                <span className="cp-lozenge cp-lozenge-changed" key={f}>
+                                  {f} changed
+                                </span>
+                              ))}
+                              {!subDrifted && report.status !== 'NO_CHECKPOINT' && (
+                                <span className="cp-lozenge cp-lozenge-same">Matched</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="cp-row-meta">{st.summary}</div>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+
+                {/* Linked Confluence Specification Pages + AST Section Diffs */}
                 <div className="cp-row">
                   <div className="cp-row-top">
                     <span className="cp-row-label">
@@ -716,7 +915,7 @@ export default function App({
                     </span>
                   </div>
                   <div className="cp-row-meta">
-                    Auto-discovers Confluence links in issue remote links and ADF Smart Links via asUser().
+                    Auto-discovers Confluence pages via remote links and ADF Smart Links (tracks version + AST sections).
                   </div>
                 </div>
 
@@ -737,7 +936,10 @@ export default function App({
                           ) : (
                             <span className="cp-key-pill">Confluence #{pg.id}</span>
                           )}
-                          <span className="cp-lozenge cp-lozenge-info">v{pg.versionNumber}</span>
+                          <span className="cp-lozenge cp-lozenge-info">
+                            v{pg.versionNumber}
+                            {pg.adfSectionCount > 0 ? ` · ${pg.adfSectionCount} ADF sec` : ''}
+                          </span>
                         </span>
                         <div className="cp-tag-list">
                           {pg.isNewSinceCheckpoint && (
@@ -754,6 +956,24 @@ export default function App({
                         </div>
                       </div>
                       <div className="cp-row-meta">{pg.title}</div>
+                      {pg.structuralDiff &&
+                        (pg.structuralDiff.facetChanges?.length > 0 ||
+                          pg.structuralDiff.sectionDiffs?.length > 0) && (
+                          <ul className="cp-diff-list">
+                            {pg.structuralDiff.facetChanges?.map((fc) => (
+                              <li key={fc.facet}>Confluence {fc.label}</li>
+                            ))}
+                            {pg.structuralDiff.sectionDiffs?.map((sd, idx) => (
+                              <li key={`csd-${idx}`}>
+                                {sd.changeType === 'sections_removed'
+                                  ? `Confluence: ${sd.removedCount} section(s) removed`
+                                  : sd.changeType === 'section_added'
+                                  ? `Confluence section added: "${sd.liveHeading}"`
+                                  : `Confluence section "${sd.liveHeading}" modified`}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                     </div>
                   );
                 })}
@@ -837,12 +1057,11 @@ export default function App({
               </section>
             )}
 
-            {/* TAB 2: Connected Context SVG Topology */}
             {activeTab === 'topology' && (
               <section className="cp-section" aria-label="Connected context topology">
                 <div className="cp-section-header">
-                  <span>Connected Context Readiness Topology</span>
-                  <span className="cp-hash">Deterministic SHA-256 Graph</span>
+                  <span>Connected Work &amp; Spec Readiness Topology</span>
+                  <span className="cp-hash">5-Tier Deterministic Graph</span>
                 </div>
                 {liveAnchor ? (
                   <ConnectedTopologySvg
@@ -859,11 +1078,10 @@ export default function App({
               </section>
             )}
 
-            {/* TAB 3: Agent Handoff Contract & Cryptographic PR Verification Receipt */}
             {activeTab === 'handoff' && (
               <section className="cp-section" aria-label="Agent handoff and PR verification receipt">
                 <div className="cp-section-header">
-                  <span>Merkle SHA-256 Receipt &amp; Coding Agent Handoff</span>
+                  <span>Merkle SHA-256 CI Receipt &amp; Coding Agent Handoff</span>
                   {report.merkle?.receiptId && (
                     <span className="cp-hash">{report.merkle.receiptId}</span>
                   )}
@@ -901,7 +1119,7 @@ export default function App({
 
                 <div className="cp-row">
                   <div className="cp-row-top">
-                    <span className="cp-row-label">2. Pull Request Verification Receipt (Markdown)</span>
+                    <span className="cp-row-label">2. Pull Request &amp; CI Merkle Receipt (`ccp-receipt-v3`)</span>
                     <button
                       type="button"
                       className="cp-btn"
@@ -920,7 +1138,6 @@ export default function App({
               </section>
             )}
 
-            {/* TAB 4: Personal Verification Audit Ledger */}
             {activeTab === 'audit' && (
               <section className="cp-section" aria-label="Verification audit ledger">
                 <div className="cp-section-header">

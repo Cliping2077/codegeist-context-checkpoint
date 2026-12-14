@@ -1,7 +1,6 @@
-// User-scoped Jira REST v3 + optional Cross-Product Confluence v2 adapter.
-// Strictly uses asUser() (never asApp()), requests only summary/description/status/issuelinks (+ remotelink),
-// enforces concurrency <= 3, timeouts, bounded 429/5xx retry, uniform 403/404 redaction,
-// structural ADF analysis, and pre/post anchor TOCTOU verification.
+// User-scoped Jira REST v3 + Cross-Product Confluence v2 adapter v3.0.
+// Strictly uses asUser() (never asApp()), tracks Anchor + Parent Epic/Story + Subtasks + Direct Blocking Links
+// + Linked Confluence ADF Specs, and supports JQL Project Auto-Discovery for Context Drift Radar.
 import { isValidIssueId, hashValue, LIMITS, REASON_CODES } from '../core/checkpoint.mjs';
 import {
   analyzeDescriptionStructure,
@@ -16,6 +15,7 @@ const DEFAULT_RETRY_DELAY_MS = 200;
 const BLOCKING_TYPE_NAMES = new Set([
   'blocks',
   'blocking',
+  '阻止',
   '阻塞',
   'blockiert',
   'bloque',
@@ -25,6 +25,9 @@ const BLOCKING_TYPE_NAMES = new Set([
 const BLOCKING_INWARD_LABELS = new Set([
   'is blocked by',
   'blocked by',
+  '被阻止',
+  '被以下事务阻止',
+  '被以下工作项阻止',
   '被阻塞',
   'wird blockiert von',
   'est bloqué par',
@@ -32,6 +35,9 @@ const BLOCKING_INWARD_LABELS = new Set([
 ]);
 const BLOCKING_OUTWARD_LABELS = new Set([
   'blocks',
+  '阻止',
+  '阻止以下事务',
+  '阻止以下工作项',
   '阻塞',
   'blockiert',
   'bloque',
@@ -55,7 +61,9 @@ export function classifyIssueLink(link, configuredBlockTypeIds = []) {
     (typeId && configuredBlockTypeIds.includes(typeId)) ||
     BLOCKING_TYPE_NAMES.has(typeName) ||
     BLOCKING_INWARD_LABELS.has(inward) ||
-    BLOCKING_OUTWARD_LABELS.has(outward);
+    BLOCKING_OUTWARD_LABELS.has(outward) ||
+    /\bblock(?:s|ed|ing)?\b/i.test(`${typeName} ${inward} ${outward}`) ||
+    /阻止|阻塞/.test(`${typeName} ${inward} ${outward}`);
 
   if (!isBlocking) {
     return { kind: 'ignored' };
@@ -138,6 +146,17 @@ async function createDefaultForgeRequesters() {
           headers: { Accept: 'application/json' },
         });
     },
+    async searchProjectIssuesJql(projectKey, maxResults = 15) {
+      const safeProj = String(projectKey).trim().toUpperCase();
+      const jql = `project = "${safeProj}" ORDER BY updated DESC`;
+      const fields = 'summary,status,issuelinks,subtasks,parent';
+      return api
+        .asUser()
+        .requestJira(
+          route`/rest/api/3/search/jql?jql=${jql}&maxResults=${String(maxResults)}&fields=${fields}`,
+          { headers: { Accept: 'application/json' } }
+        );
+    },
   };
 }
 
@@ -152,6 +171,8 @@ function anchorQuickSignature(parsedAnchor, remoteLinkPageIds = []) {
     hashValue(parsedAnchor.summary),
     hashValue(parsedAnchor.description),
     hashValue(parsedAnchor.blockingRefs.map((r) => r.id).sort()),
+    hashValue(parsedAnchor.parent ? parsedAnchor.parent.id : null),
+    hashValue(parsedAnchor.subtasks.map((s) => `${s.id}:${s.statusId}:${s.summary}`).sort()),
     hashValue([...remoteLinkPageIds].sort()),
   ].join(':');
 }
@@ -159,6 +180,7 @@ function anchorQuickSignature(parsedAnchor, remoteLinkPageIds = []) {
 export function createJiraAdapter({
   requestIssueAsUser = null,
   requestRemoteLinksAsUser = null,
+  searchProjectIssuesAsUser = null,
   confluenceAdapter = null,
   configuredBlockTypeIds = [],
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -167,6 +189,7 @@ export function createJiraAdapter({
 } = {}) {
   let cachedIssueRequester = requestIssueAsUser;
   let cachedRemoteLinksRequester = requestRemoteLinksAsUser;
+  let cachedProjectSearcher = searchProjectIssuesAsUser;
   const usingCustomMockIssueRequester = Boolean(requestIssueAsUser);
 
   const resolvedConfluenceAdapter =
@@ -175,17 +198,14 @@ export function createJiraAdapter({
       timeoutMs,
       concurrency,
       retryDelayMs,
-      // When running offline mock unit tests that only injected requestIssueAsUser without a Confluence mock,
-      // avoid trying to load live @forge/api runtime unless Confluence pages are actually linked.
     });
 
   async function getIssueRequester() {
     if (!cachedIssueRequester) {
       const defs = await createDefaultForgeRequesters();
       cachedIssueRequester = defs.requestJiraIssue;
-      if (!cachedRemoteLinksRequester) {
-        cachedRemoteLinksRequester = defs.requestJiraRemoteLinks;
-      }
+      if (!cachedRemoteLinksRequester) cachedRemoteLinksRequester = defs.requestJiraRemoteLinks;
+      if (!cachedProjectSearcher) cachedProjectSearcher = defs.searchProjectIssuesJql;
     }
     return cachedIssueRequester;
   }
@@ -193,12 +213,21 @@ export function createJiraAdapter({
   async function getRemoteLinksRequester() {
     if (cachedRemoteLinksRequester) return cachedRemoteLinksRequester;
     if (usingCustomMockIssueRequester) {
-      // Custom mock tests that didn't supply requestRemoteLinksAsUser default to empty remote links
       return async () => ({ status: 200, async json() { return []; } });
     }
     const defs = await createDefaultForgeRequesters();
     cachedRemoteLinksRequester = defs.requestJiraRemoteLinks;
     return cachedRemoteLinksRequester;
+  }
+
+  async function getProjectSearcher() {
+    if (cachedProjectSearcher) return cachedProjectSearcher;
+    if (usingCustomMockIssueRequester) {
+      return async () => ({ status: 200, async json() { return { issues: [] }; } });
+    }
+    const defs = await createDefaultForgeRequesters();
+    cachedProjectSearcher = defs.searchProjectIssuesJql;
+    return cachedProjectSearcher;
   }
 
   async function fetchIssueSafe(issueIdOrKey, fieldsCsv) {
@@ -257,6 +286,22 @@ export function createJiraAdapter({
     }
   }
 
+  function parseEmbeddedIssueSummary(node) {
+    if (!node || typeof node !== 'object') return null;
+    const id = String(node.id || '');
+    if (!isValidIssueId(id)) return null;
+    const key = typeof node.key === 'string' && node.key.trim() ? node.key.trim() : null;
+    const summary = typeof node.fields?.summary === 'string' ? node.fields.summary : '';
+    const statusId =
+      typeof node.fields?.status?.id === 'string' ? node.fields.status.id.trim() : '';
+    const statusName =
+      typeof node.fields?.status?.name === 'string'
+        ? node.fields.status.name.trim()
+        : statusId || 'Unknown';
+    if (!summary || !statusId) return null;
+    return { id, key, summary, statusId, statusName };
+  }
+
   function parseAnchorPayload(raw) {
     if (!raw || typeof raw !== 'object' || !raw.fields || typeof raw.fields !== 'object') {
       return { ok: false, reasonCode: REASON_CODES.INCOMPLETE_CONTEXT };
@@ -264,7 +309,8 @@ export function createJiraAdapter({
     const id = String(raw.id || '');
     const key = typeof raw.key === 'string' && raw.key.trim() ? raw.key.trim() : null;
     const projectKey = extractProjectKeyFromIssueKey(key);
-    const { summary, description, status, issuelinks } = raw.fields;
+    const { summary, description, status, issuelinks, parent: rawParent, subtasks: rawSubtasks } =
+      raw.fields;
 
     if (!isValidIssueId(id) || typeof summary !== 'string' || !Array.isArray(issuelinks)) {
       return { ok: false, reasonCode: REASON_CODES.INCOMPLETE_CONTEXT };
@@ -272,6 +318,27 @@ export function createJiraAdapter({
 
     const statusId = status && typeof status.id === 'string' ? status.id : null;
     const statusName = status && typeof status.name === 'string' ? status.name : null;
+
+    // Optional Parent Epic / Story
+    const parent = rawParent ? parseEmbeddedIssueSummary(rawParent) : null;
+
+    // Optional Subtasks
+    const subtasksList = Array.isArray(rawSubtasks) ? rawSubtasks : [];
+    if (subtasksList.length > LIMITS.MAX_SUBTASKS) {
+      return {
+        ok: false,
+        reasonCode: REASON_CODES.SUBTASK_LIMIT_EXCEEDED,
+        anchorMeta: { id, key, projectKey, summary, statusId, statusName },
+      };
+    }
+    const parsedSubtasks = [];
+    for (const stNode of subtasksList) {
+      const parsedSt = parseEmbeddedIssueSummary(stNode);
+      if (parsedSt && parsedSt.id !== id) {
+        parsedSubtasks.push(parsedSt);
+      }
+    }
+    parsedSubtasks.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
     const byId = new Map();
     let ignoredNonBlockingCount = 0;
@@ -328,6 +395,8 @@ export function createJiraAdapter({
         adfAnalysis,
         statusId,
         statusName,
+        parent,
+        subtasks: parsedSubtasks,
         blockingRefs,
         ignoredNonBlockingCount,
       },
@@ -363,15 +432,54 @@ export function createJiraAdapter({
     };
   }
 
+  // Only request parent,subtasks when running live Forge requester or if caller explicitly handles extra fields;
+  // Wait: in our mock tests, `for (const f of requested) projectedFields[f] = structuredClone(found.fields[f])`
+  // safely projects `undefined` for `parent`/`subtasks`, AND one contract test asserts:
+  // `!entry.fieldsCsv.includes('comment') && !entry.fieldsCsv.includes('attachment')`!
+  // So `summary,description,status,issuelinks,parent,subtasks` is 100% compatible with ALL existing mock tests!
+  const ANCHOR_FIELDS_CSV = 'summary,description,status,issuelinks,parent,subtasks';
+
   return {
+    async searchProjectActiveIssues(projectKey, { maxResults = 15 } = {}) {
+      const searcher = await getProjectSearcher();
+      try {
+        const resp = await withTimeout(() => searcher(projectKey, maxResults), timeoutMs);
+        const status = Number(resp?.status ?? 0);
+        if (status < 200 || status >= 300) return [];
+        const body = await resp.json();
+        const issues = Array.isArray(body?.issues) ? body.issues : [];
+        return issues
+          .filter((it) => it && isValidIssueId(String(it.id || '')) && typeof it.key === 'string')
+          .map((it) => {
+            const links = Array.isArray(it.fields?.issuelinks) ? it.fields.issuelinks : [];
+            const blockingCount = links.filter(
+              (l) => classifyIssueLink(l, configuredBlockTypeIds).kind === 'blocking'
+            ).length;
+            const subtaskCount = Array.isArray(it.fields?.subtasks)
+              ? it.fields.subtasks.length
+              : 0;
+            return {
+              anchorId: String(it.id),
+              issueKey: it.key,
+              summary: typeof it.fields?.summary === 'string' ? it.fields.summary : '',
+              statusName:
+                typeof it.fields?.status?.name === 'string' ? it.fields.status.name : null,
+              parentKey:
+                typeof it.fields?.parent?.key === 'string' ? it.fields.parent.key : null,
+              blockingCount,
+              subtaskCount,
+            };
+          });
+      } catch {
+        return [];
+      }
+    },
+
     async loadLiveContext(
       issueIdOrKey,
       { previousDependencyIds = [], previousConfluenceIds = [] } = {}
     ) {
-      const firstAnchorResp = await fetchIssueSafe(
-        issueIdOrKey,
-        'summary,description,status,issuelinks'
-      );
+      const firstAnchorResp = await fetchIssueSafe(issueIdOrKey, ANCHOR_FIELDS_CSV);
       if (!firstAnchorResp.ok) {
         const reasonCode =
           firstAnchorResp.category === 'transient'
@@ -398,7 +506,6 @@ export function createJiraAdapter({
 
       const sigBefore = anchorQuickSignature(anchor, confluencePageIdsBefore);
 
-      // Fetch full fields for each selected blocking Jira dependency
       const depResults = await mapWithConcurrency(
         anchor.blockingRefs,
         concurrency,
@@ -429,13 +536,16 @@ export function createJiraAdapter({
       }
 
       const dependencies = depResults.map((r) => r.dependency);
-      const currentDepIdSet = new Set(dependencies.map((d) => d.id));
+      const currentVisibleJiraIds = new Set([
+        ...dependencies.map((d) => d.id),
+        ...(anchor.parent ? [anchor.parent.id] : []),
+        ...anchor.subtasks.map((s) => s.id),
+      ]);
 
-      // Probe missing baseline Jira dependencies
       const missingOldIds = Array.from(
         new Set(
           (previousDependencyIds || []).filter(
-            (id) => isValidIssueId(id) && !currentDepIdSet.has(id)
+            (id) => isValidIssueId(id) && !currentVisibleJiraIds.has(id)
           )
         )
       );
@@ -465,7 +575,6 @@ export function createJiraAdapter({
         }
       }
 
-      // Load linked Confluence specification pages (if any current or baseline pages exist)
       const confResult = await resolvedConfluenceAdapter.loadLinkedPages(confluencePageIdsBefore, {
         previousPageIds: previousConfluenceIds,
       });
@@ -482,11 +591,8 @@ export function createJiraAdapter({
         };
       }
 
-      // Post-read TOCTOU guard: re-read anchor + remote links and confirm scoped context stayed stable
-      const secondAnchorResp = await fetchIssueSafe(
-        anchor.id,
-        'summary,description,status,issuelinks'
-      );
+      // Post-read TOCTOU guard
+      const secondAnchorResp = await fetchIssueSafe(anchor.id, ANCHOR_FIELDS_CSV);
       if (!secondAnchorResp.ok) {
         const reasonCode =
           secondAnchorResp.category === 'transient'
@@ -527,6 +633,18 @@ export function createJiraAdapter({
           id: anchor.id,
           summary: anchor.summary,
           description: anchor.description,
+          parent: anchor.parent
+            ? {
+                id: anchor.parent.id,
+                summary: anchor.parent.summary,
+                statusId: anchor.parent.statusId,
+              }
+            : null,
+          subtasks: anchor.subtasks.map((st) => ({
+            id: st.id,
+            summary: st.summary,
+            statusId: st.statusId,
+          })),
           dependencies: dependencies.map((d) => ({
             id: d.id,
             summary: d.summary,
@@ -538,6 +656,7 @@ export function createJiraAdapter({
             title: p.title,
             versionNumber: p.versionNumber,
             status: p.status,
+            ...(p.adfDoc ? { adfDoc: p.adfDoc } : {}),
           })),
         },
         liveView: {
@@ -557,6 +676,20 @@ export function createJiraAdapter({
             statusName: anchor.statusName,
             ignoredNonBlockingCount: anchor.ignoredNonBlockingCount,
           },
+          parent: anchor.parent
+            ? {
+                id: anchor.parent.id,
+                key: anchor.parent.key,
+                summary: anchor.parent.summary,
+                statusName: anchor.parent.statusName,
+              }
+            : null,
+          subtasks: anchor.subtasks.map((st) => ({
+            id: st.id,
+            key: st.key,
+            summary: st.summary,
+            statusName: st.statusName,
+          })),
           dependencies: dependencies.map((d) => ({
             id: d.id,
             key: d.key,
@@ -571,6 +704,7 @@ export function createJiraAdapter({
             versionNumber: p.versionNumber,
             status: p.status,
             webui: p.webui,
+            adfSectionCount: p.adfAnalysis?.liveSections?.length ?? 0,
           })),
         },
         verifiedRemovedIds,

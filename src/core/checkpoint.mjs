@@ -1,5 +1,6 @@
-// Production pure deterministic context comparison engine (v2.0 Cross-Product + Structural ADF + v1 backwards compatible).
-// Zero Forge SDK, network, storage, or LLM calls.
+// Production pure deterministic context comparison engine (v3.0 Connected Work Graph:
+// Jira Anchor + Structural ADF + Parent Epic/Story + Subtasks + Direct Blocking Links + Confluence ADF Specs).
+// Fully backwards-compatible with Snapshot v1 & v2. Zero Forge SDK, network, storage, or LLM calls.
 import { createHash } from 'node:crypto';
 import { analyzeDescriptionStructure, diffAdfProfiles } from './adfAnalyzer.mjs';
 
@@ -17,6 +18,7 @@ export const REASON_CODES = Object.freeze({
   CONFLUENCE_SOURCE_UNAVAILABLE: 'CONFLUENCE_SOURCE_UNAVAILABLE',
   INCOMPLETE_CONTEXT: 'INCOMPLETE_CONTEXT',
   DEPENDENCY_LIMIT_EXCEEDED: 'DEPENDENCY_LIMIT_EXCEEDED',
+  SUBTASK_LIMIT_EXCEEDED: 'SUBTASK_LIMIT_EXCEEDED',
   CONFLUENCE_LIMIT_EXCEEDED: 'CONFLUENCE_LIMIT_EXCEEDED',
   FIELD_SIZE_EXCEEDED: 'FIELD_SIZE_EXCEEDED',
   ANCHOR_UNAVAILABLE: 'ANCHOR_UNAVAILABLE',
@@ -27,6 +29,7 @@ export const REASON_CODES = Object.freeze({
 
 export const LIMITS = Object.freeze({
   MAX_DEPENDENCIES: 10,
+  MAX_SUBTASKS: 10,
   MAX_CONFLUENCE_PAGES: 10,
   MAX_SLOTS_PER_ISSUE: 5,
   MAX_PROJECT_INDEX_ITEMS: 50,
@@ -41,9 +44,9 @@ export const RECOMMENDATIONS = Object.freeze({
   [STATES.NONE]:
     'No checkpoint exists in this slot for your account. Capture a checkpoint before handing the task to an agent.',
   [STATES.SAME]:
-    'Selected readable Jira fields, structural ADF sections, direct blocking dependencies, and linked Confluence specs match your captured fingerprint. Fingerprint equality does not guarantee code correctness or deployment safety.',
+    'Selected readable Jira fields, structural ADF sections, parent/subtasks, direct blocking dependencies, and linked Confluence specs match your captured fingerprint. Fingerprint equality does not guarantee code correctness or deployment safety.',
   [STATES.CHANGED]:
-    'Connected context drifted since your checkpoint. Review the highlighted Jira fields, ADF structural sections, reopened blockers, or updated Confluence spec versions before continuing or merging.',
+    'Connected context drifted since your checkpoint. Review the highlighted Jira fields, ADF structural sections, parent/subtask changes, reopened blockers, or updated Confluence spec sections before continuing or merging.',
   [STATES.UNKNOWN]:
     'Some captured or current context could not be verified under your permissions. Do not assume context is unchanged; inspect the issue and linked specifications manually.',
 });
@@ -119,7 +122,10 @@ export function normalizeSlotName(slot) {
   }
   const cleaned = slot.trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(cleaned)) {
-    throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Slot must match /^[a-z0-9][a-z0-9_-]{0,23}$/');
+    throw new ValidationError(
+      REASON_CODES.INCOMPLETE_CONTEXT,
+      'Slot must match /^[a-z0-9][a-z0-9_-]{0,23}$/'
+    );
   }
   return cleaned;
 }
@@ -190,7 +196,62 @@ function validateAndFingerprint(input) {
     })
     .sort((a, b) => compareAscii(a.id, b.id));
 
-  // Optional linked Confluence specification pages (v2 extension, defaults to [])
+  // Optional Parent Epic / Parent Work Item
+  let parent = null;
+  if (input.parent !== undefined && input.parent !== null) {
+    if (
+      typeof input.parent !== 'object' ||
+      !isValidIssueId(input.parent.id) ||
+      input.parent.id === input.id ||
+      typeof input.parent.summary !== 'string' ||
+      typeof input.parent.statusId !== 'string' ||
+      !input.parent.statusId.trim()
+    ) {
+      throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid parent work item');
+    }
+    parent = {
+      id: input.parent.id,
+      summaryHash: hashValue(input.parent.summary),
+      statusHash: hashValue(input.parent.statusId),
+    };
+  }
+
+  // Optional Direct Subtasks
+  const rawSubtasks = input.subtasks === undefined ? [] : input.subtasks;
+  if (!Array.isArray(rawSubtasks)) {
+    throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid subtasks list');
+  }
+  if (rawSubtasks.length > LIMITS.MAX_SUBTASKS) {
+    throw new ValidationError(
+      REASON_CODES.SUBTASK_LIMIT_EXCEEDED,
+      `Subtasks exceed limit of ${LIMITS.MAX_SUBTASKS}`
+    );
+  }
+  const seenSubIds = new Set();
+  const subtasks = rawSubtasks
+    .map((st) => {
+      if (
+        !st ||
+        typeof st !== 'object' ||
+        !isValidIssueId(st.id) ||
+        seenSubIds.has(st.id) ||
+        st.id === input.id ||
+        typeof st.summary !== 'string' ||
+        typeof st.statusId !== 'string' ||
+        !st.statusId.trim()
+      ) {
+        throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid subtask entry');
+      }
+      seenSubIds.add(st.id);
+      return {
+        id: st.id,
+        summaryHash: hashValue(st.summary),
+        statusHash: hashValue(st.statusId),
+      };
+    })
+    .sort((a, b) => compareAscii(a.id, b.id));
+
+  // Optional Linked Confluence Specification Pages (with optional AST structural profile!)
   const rawConfPages = input.confluencePages === undefined ? [] : input.confluencePages;
   if (!Array.isArray(rawConfPages)) {
     throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid confluencePages list');
@@ -203,13 +264,17 @@ function validateAndFingerprint(input) {
   }
 
   const seenConfIds = new Set();
+  const liveConfAnalyses = new Map();
   const confluencePages = rawConfPages
     .map((pg) => {
       if (!pg || typeof pg !== 'object') {
         throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid Confluence page entry');
       }
       if (!isValidIssueId(pg.id) || seenConfIds.has(pg.id)) {
-        throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Duplicate or invalid Confluence page ID');
+        throw new ValidationError(
+          REASON_CODES.INCOMPLETE_CONTEXT,
+          'Duplicate or invalid Confluence page ID'
+        );
       }
       if (
         typeof pg.title !== 'string' ||
@@ -219,15 +284,23 @@ function validateAndFingerprint(input) {
         typeof pg.status !== 'string' ||
         pg.status.trim().length === 0
       ) {
-        throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Incomplete Confluence page metadata');
+        throw new ValidationError(
+          REASON_CODES.INCOMPLETE_CONTEXT,
+          'Incomplete Confluence page metadata'
+        );
       }
       seenConfIds.add(pg.id);
+      const confAdf = pg.adfDoc ? analyzeDescriptionStructure(pg.adfDoc) : null;
+      if (confAdf) {
+        liveConfAnalyses.set(pg.id, confAdf);
+      }
       return {
         id: pg.id,
         titleHash: hashValue(pg.title),
         versionNumber: pg.versionNumber,
         versionHash: hashValue(pg.versionNumber),
         statusHash: hashValue(pg.status.trim().toLowerCase()),
+        ...(confAdf ? { bodyHash: hashValue(pg.adfDoc), adfProfile: confAdf.profile } : {}),
       };
     })
     .sort((a, b) => compareAscii(a.id, b.id));
@@ -241,12 +314,17 @@ function validateAndFingerprint(input) {
       summaryHash: hashValue(input.summary),
       descriptionHash: hashValue(input.description),
       dependencySetHash: hashValue(dependencies.map((d) => d.id)),
+      subtaskSetHash: hashValue(subtasks.map((s) => s.id)),
+      parentIdHash: hashValue(parent ? parent.id : null),
       confluenceSetHash: hashValue(confluencePages.map((p) => p.id)),
       adfProfile: adfAnalysis.profile,
     },
+    parent,
+    subtasks,
     dependencies,
     confluencePages,
     _liveAdfAnalysis: adfAnalysis,
+    _liveConfAnalyses: liveConfAnalyses,
   };
 }
 
@@ -287,6 +365,37 @@ export function isValidSnapshotShape(snapshot) {
     seen.add(dep.id);
   }
 
+  if (snapshot.parent !== undefined && snapshot.parent !== null) {
+    if (
+      typeof snapshot.parent !== 'object' ||
+      !isValidIssueId(snapshot.parent.id) ||
+      !hex64(snapshot.parent.summaryHash) ||
+      !hex64(snapshot.parent.statusHash)
+    ) {
+      return false;
+    }
+  }
+
+  if (snapshot.subtasks !== undefined) {
+    if (!Array.isArray(snapshot.subtasks) || snapshot.subtasks.length > LIMITS.MAX_SUBTASKS) {
+      return false;
+    }
+    const seenSub = new Set();
+    for (const st of snapshot.subtasks) {
+      if (
+        !st ||
+        typeof st !== 'object' ||
+        !isValidIssueId(st.id) ||
+        seenSub.has(st.id) ||
+        !hex64(st.summaryHash) ||
+        !hex64(st.statusHash)
+      ) {
+        return false;
+      }
+      seenSub.add(st.id);
+    }
+  }
+
   if (snapshot.confluencePages !== undefined) {
     if (
       !Array.isArray(snapshot.confluencePages) ||
@@ -319,29 +428,24 @@ export function capture(input, capturedAt = new Date().toISOString()) {
   }
   const fingerprinted = validateAndFingerprint(input);
   delete fingerprinted._liveAdfAnalysis;
+  delete fingerprinted._liveConfAnalyses;
   return {
     ...fingerprinted,
     capturedAt: ts,
   };
 }
 
-function unknownResult(codes, confirmedChanges = [], structuralDiff = null) {
+function unknownResult(codes, confirmedChanges = [], structuralDiff = null, confluenceDiffs = null) {
   const list = Array.isArray(codes) ? codes : [codes];
   return {
     status: STATES.UNKNOWN,
     changes: confirmedChanges,
     reasonCodes: list,
     ...(structuralDiff ? { structuralDiff } : {}),
+    ...(confluenceDiffs ? { confluenceDiffs } : {}),
   };
 }
 
-/**
- * Deterministically compares a stored Snapshot (v1 or v2) against live normalized input.
- * Fail-closed rules:
- * - Unverified missing Jira dependency OR unverified missing Confluence page -> CANNOT_VERIFY.
- * - Never exposes inaccessible IDs, counts, titles, or hashes when SOURCE_UNAVAILABLE occurs.
- * - Surfaces confirmed structural ADF section/facet diffs on readable sources.
- */
 export function check(snapshot, input, options = {}) {
   const {
     verifiedRemovedIds = [],
@@ -391,6 +495,24 @@ export function check(snapshot, input, options = {}) {
     }
   }
 
+  // Parent & Subtasks fail-closed missing verification
+  const oldParent = snapshot.parent || null;
+  const nowParent = current.parent || null;
+  if (oldParent && (!nowParent || nowParent.id !== oldParent.id)) {
+    if (!verifiedRemovedJiraSet.has(oldParent.id)) {
+      hasUnverifiedMissingJira = true;
+    }
+  }
+
+  const oldSubList = Array.isArray(snapshot.subtasks) ? snapshot.subtasks : [];
+  const oldSubMap = new Map(oldSubList.map((s) => [s.id, s]));
+  const nowSubMap = new Map((current.subtasks || []).map((s) => [s.id, s]));
+  for (const oldSubId of oldSubMap.keys()) {
+    if (!nowSubMap.has(oldSubId) && !verifiedRemovedJiraSet.has(oldSubId)) {
+      hasUnverifiedMissingJira = true;
+    }
+  }
+
   const oldConfList = Array.isArray(snapshot.confluencePages) ? snapshot.confluencePages : [];
   const oldConfMap = new Map(oldConfList.map((p) => [p.id, p]));
   const nowConfMap = new Map(current.confluencePages.map((p) => [p.id, p]));
@@ -416,6 +538,42 @@ export function check(snapshot, input, options = {}) {
     confirmedChanges.push({ kind: 'anchor', field: 'dependencySetHash' });
   }
 
+  // Parent drift check
+  const baseParentIdHash = snapshot.anchor.parentIdHash || hashValue(null);
+  if (
+    !hasUnverifiedMissingJira &&
+    (oldParent !== null || nowParent !== null) &&
+    baseParentIdHash !== current.anchor.parentIdHash
+  ) {
+    confirmedChanges.push({ kind: 'anchor', field: 'parentIdHash' });
+  } else if (oldParent && nowParent && oldParent.id === nowParent.id) {
+    for (const field of ['summaryHash', 'statusHash']) {
+      if (oldParent[field] !== nowParent[field]) {
+        confirmedChanges.push({ kind: 'parent', sourceId: nowParent.id, field });
+      }
+    }
+  }
+
+  // Subtask drift check
+  const baseSubtaskSetHash = snapshot.anchor.subtaskSetHash || hashValue([]);
+  if (
+    !hasUnverifiedMissingJira &&
+    (oldSubList.length > 0 || current.subtasks.length > 0) &&
+    baseSubtaskSetHash !== current.anchor.subtaskSetHash
+  ) {
+    confirmedChanges.push({ kind: 'anchor', field: 'subtaskSetHash' });
+  }
+  for (const [subId, curSub] of nowSubMap.entries()) {
+    if (oldSubMap.has(subId)) {
+      const prevSub = oldSubMap.get(subId);
+      for (const field of ['summaryHash', 'statusHash']) {
+        if (prevSub[field] !== curSub[field]) {
+          confirmedChanges.push({ kind: 'subtask', sourceId: subId, field });
+        }
+      }
+    }
+  }
+
   const baseConfSetHash = snapshot.anchor.confluenceSetHash || hashValue([]);
   if (
     !hasUnverifiedMissingConf &&
@@ -436,10 +594,13 @@ export function check(snapshot, input, options = {}) {
     }
   }
 
+  const confluenceDiffs = {};
   for (const [pageId, curPage] of nowConfMap.entries()) {
     if (oldConfMap.has(pageId)) {
       const prevPage = oldConfMap.get(pageId);
-      if (prevPage.versionHash !== curPage.versionHash) {
+      const bodyDrifted =
+        prevPage.bodyHash && curPage.bodyHash && prevPage.bodyHash !== curPage.bodyHash;
+      if (prevPage.versionHash !== curPage.versionHash || bodyDrifted) {
         confirmedChanges.push({
           kind: 'confluence',
           sourceId: pageId,
@@ -447,6 +608,16 @@ export function check(snapshot, input, options = {}) {
           capturedVersion: prevPage.versionNumber,
           currentVersion: curPage.versionNumber,
         });
+        if (
+          includeStructuralDiff &&
+          prevPage.adfProfile &&
+          current._liveConfAnalyses?.has(pageId)
+        ) {
+          confluenceDiffs[pageId] = diffAdfProfiles(
+            prevPage.adfProfile,
+            current._liveConfAnalyses.get(pageId)
+          );
+        }
       }
       if (prevPage.titleHash !== curPage.titleHash) {
         confirmedChanges.push({ kind: 'confluence', sourceId: pageId, field: 'titleHash' });
@@ -466,11 +637,13 @@ export function check(snapshot, input, options = {}) {
     structuralDiff = diffAdfProfiles(snapshot.anchor.adfProfile, current._liveAdfAnalysis);
   }
 
+  const hasConfDiffs = Object.keys(confluenceDiffs).length > 0 ? confluenceDiffs : null;
+
   if (hasUnverifiedMissingJira || hasUnverifiedMissingConf) {
     const reasons = [];
     if (hasUnverifiedMissingJira) reasons.push(REASON_CODES.SOURCE_UNAVAILABLE);
     if (hasUnverifiedMissingConf) reasons.push(REASON_CODES.CONFLUENCE_SOURCE_UNAVAILABLE);
-    return unknownResult(reasons, confirmedChanges, structuralDiff);
+    return unknownResult(reasons, confirmedChanges, structuralDiff, hasConfDiffs);
   }
 
   return {
@@ -478,6 +651,7 @@ export function check(snapshot, input, options = {}) {
     changes: confirmedChanges,
     reasonCodes: [],
     ...(structuralDiff ? { structuralDiff } : {}),
+    ...(hasConfDiffs ? { confluenceDiffs: hasConfDiffs } : {}),
   };
 }
 
@@ -485,6 +659,8 @@ export const FIELD_LABELS = Object.freeze({
   summaryHash: 'summary',
   descriptionHash: 'description',
   dependencySetHash: 'dependencySet',
+  subtaskSetHash: 'subtaskSet',
+  parentIdHash: 'parentLink',
   confluenceSetHash: 'confluenceSet',
   statusHash: 'status',
   versionHash: 'version',

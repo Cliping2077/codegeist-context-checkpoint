@@ -1,7 +1,8 @@
-// Forge Custom UI Resolver entry point for jira:projectPage ("Context Drift Radar").
-// Extracts caller accountId, installation scope, and project key strictly from trusted req.context.
+// Forge Custom UI Resolver entry point for jira:projectPage ("Context Drift Radar" v3.0).
+// Supports live parallel drift sweep, JQL auto-discovery of untracked project work items,
+// one-click single-issue baseline capture, and one-click batch baseline capture for sprint kickoff.
 import ResolverPkg from '@forge/resolver';
-import { createCheckpointService } from './service.mjs';
+import { createCheckpointService, isValidIssueKeyOrId } from './service.mjs';
 import { REASON_CODES } from '../core/checkpoint.mjs';
 import { isValidProjectKey } from './checkpointStore.mjs';
 
@@ -50,13 +51,72 @@ export function createProjectResolverHandlers(service = createCheckpointService(
           errorCode: REASON_CODES.UNTRUSTED_CONTEXT,
           summary: null,
           items: [],
+          untrackedItems: [],
         };
       }
       return service.sweepProjectCheckpoints({
         principal: trusted.principal,
         projectKey: trusted.trustedProjectKey,
         actorSource: 'RADAR',
+        includeDiscoveredUntracked: true,
       });
+    },
+
+    async captureIssueFromRadar(req) {
+      const trusted = extractTrustedProjectContext(req);
+      if (!trusted.ok) {
+        return { ok: false, errorCode: REASON_CODES.UNTRUSTED_CONTEXT };
+      }
+      const rawKey = typeof req?.payload?.issueKey === 'string' ? req.payload.issueKey.trim() : '';
+      if (
+        !isValidIssueKeyOrId(rawKey) ||
+        !rawKey.toUpperCase().startsWith(`${trusted.trustedProjectKey}-`)
+      ) {
+        return {
+          ok: false,
+          errorCode: REASON_CODES.INCOMPLETE_CONTEXT,
+          message: `Issue key must belong to project ${trusted.trustedProjectKey}.`,
+        };
+      }
+      const slot = req?.payload?.slot || 'default';
+      const capRes = await service.captureCheckpoint({
+        principal: trusted.principal,
+        issueIdOrKey: rawKey.toUpperCase(),
+        slot,
+        confirmReplace: req?.payload?.confirmReplace === true,
+        actorSource: 'RADAR',
+      });
+      if (!capRes.ok) return capRes;
+      return this.sweepProject(req);
+    },
+
+    async batchCaptureUntracked(req) {
+      const trusted = extractTrustedProjectContext(req);
+      if (!trusted.ok) {
+        return { ok: false, errorCode: REASON_CODES.UNTRUSTED_CONTEXT };
+      }
+      const rawKeys = Array.isArray(req?.payload?.issueKeys) ? req.payload.issueKeys : [];
+      const validProjectKeys = rawKeys
+        .filter((k) => typeof k === 'string' && isValidIssueKeyOrId(k))
+        .map((k) => k.trim().toUpperCase())
+        .filter((k) => k.startsWith(`${trusted.trustedProjectKey}-`))
+        .slice(0, 10);
+
+      const slot = req?.payload?.slot || 'default';
+      let capturedCount = 0;
+      for (const issueKey of validProjectKeys) {
+        const res = await service.captureCheckpoint({
+          principal: trusted.principal,
+          issueIdOrKey: issueKey,
+          slot,
+          confirmReplace: false,
+          actorSource: 'RADAR',
+        });
+        if (res.ok) capturedCount += 1;
+      }
+
+      const swept = await this.sweepProject(req);
+      return { ...swept, batchCapturedCount: capturedCount };
     },
   };
 }
@@ -67,5 +127,7 @@ const resolver = new ResolverClass();
 
 resolver.define('getProjectRadar', (req) => handlers.sweepProject(req));
 resolver.define('sweepProject', (req) => handlers.sweepProject(req));
+resolver.define('captureIssueFromRadar', (req) => handlers.captureIssueFromRadar(req));
+resolver.define('batchCaptureUntracked', (req) => handlers.batchCaptureUntracked(req));
 
 export const projectHandler = resolver.getDefinitions();

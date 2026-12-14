@@ -1,8 +1,8 @@
-// User-scoped Confluence Cloud REST v2 adapter (`api.asUser().requestConfluence`).
-// Fetches lightweight page metadata (id, title, status, version.number) with zero raw body storage,
-// bounded concurrency <= 3, bounded retry on 429/5xx, uniform 401/403/404 redaction,
-// and missing-page permission probing to distinguish genuine unlink from revoked access.
+// User-scoped Confluence Cloud REST v2 adapter v3.0 (`api.asUser().requestConfluence`).
+// Fetches page metadata + optional `atlas_doc_format` body via asUser() to compute structural ADF
+// section/table/codeBlock/checklist fingerprints across Confluence specs while storing ZERO raw prose!
 import { isValidIssueId, LIMITS, REASON_CODES } from '../core/checkpoint.mjs';
+import { analyzeDescriptionStructure } from '../core/adfAnalyzer.mjs';
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_CONCURRENCY = 3;
@@ -54,12 +54,29 @@ async function createDefaultConfluenceRequester() {
       ? forgeApiMod
       : forgeApiMod.default?.default || forgeApiMod.default;
   const route = forgeApiMod.route || forgeApiMod.default?.route;
-  return async function requestPageAsUser(pageId) {
+  return async function requestPageAsUser(pageId, includeAdfBody = true) {
     // Strictly asUser() — never asApp()
-    return api.asUser().requestConfluence(route`/wiki/api/v2/pages/${pageId}`, {
+    const targetRoute = includeAdfBody
+      ? route`/wiki/api/v2/pages/${pageId}?body-format=atlas_doc_format`
+      : route`/wiki/api/v2/pages/${pageId}`;
+    return api.asUser().requestConfluence(targetRoute, {
       headers: { Accept: 'application/json' },
     });
   };
+}
+
+function parseConfluenceAdfBody(raw) {
+  const adfValue = raw?.body?.atlas_doc_format?.value;
+  if (!adfValue) return null;
+  if (typeof adfValue === 'object') return adfValue;
+  if (typeof adfValue === 'string') {
+    try {
+      return JSON.parse(adfValue);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export function createConfluenceAdapter({
@@ -77,12 +94,15 @@ export function createConfluenceAdapter({
     return cachedRequester;
   }
 
-  async function fetchPageSafe(pageId) {
+  async function fetchPageSafe(pageId, includeAdfBody = true) {
     const requester = await getRequester();
     for (let attempt = 0; attempt < 2; attempt++) {
       let response;
       try {
-        response = await withTimeout(() => requester(String(pageId)), timeoutMs);
+        response = await withTimeout(
+          () => requester(String(pageId), includeAdfBody),
+          timeoutMs
+        );
       } catch {
         if (attempt === 0) {
           await sleep(retryDelayMs);
@@ -132,13 +152,17 @@ export function createConfluenceAdapter({
     }
     const id = String(raw.id || '');
     const title = typeof raw.title === 'string' ? raw.title : '';
-    const status = typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : 'current';
+    const status =
+      typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : 'current';
     const versionNumber = Number(raw.version?.number);
     const webui = typeof raw._links?.webui === 'string' ? raw._links.webui : null;
 
     if (!isValidIssueId(id) || !title || !Number.isInteger(versionNumber) || versionNumber < 1) {
       return { ok: false, reasonCode: REASON_CODES.INCOMPLETE_CONTEXT };
     }
+
+    const adfDoc = parseConfluenceAdfBody(raw);
+    const adfAnalysis = adfDoc ? analyzeDescriptionStructure(adfDoc) : null;
 
     return {
       ok: true,
@@ -148,15 +172,13 @@ export function createConfluenceAdapter({
         status,
         versionNumber,
         webui,
+        adfDoc,
+        adfAnalysis,
       },
     };
   }
 
   return {
-    /**
-     * Resolves linked Confluence page metadata and probes any missing baseline Confluence page IDs.
-     * Makes zero network calls when both currentPageIds and previousPageIds are empty.
-     */
     async loadLinkedPages(currentPageIds = [], { previousPageIds = [] } = {}) {
       const uniqueCurrentIds = Array.from(
         new Set((currentPageIds || []).filter((id) => isValidIssueId(String(id))))
@@ -187,7 +209,7 @@ export function createConfluenceAdapter({
       }
 
       const pageResults = await mapWithConcurrency(uniqueCurrentIds, concurrency, async (pageId) => {
-        const resp = await fetchPageSafe(pageId);
+        const resp = await fetchPageSafe(pageId, true);
         if (!resp.ok) return { ok: false, reasonCode: resp.reasonCode };
         return parsePageMetadata(resp.data);
       });
@@ -201,7 +223,7 @@ export function createConfluenceAdapter({
       const verifiedRemovedConfluenceIds = [];
       if (missingOldIds.length > 0) {
         const probes = await mapWithConcurrency(missingOldIds, concurrency, async (oldId) => {
-          const probe = await fetchPageSafe(oldId);
+          const probe = await fetchPageSafe(oldId, false);
           return { oldId, probe };
         });
 
@@ -211,7 +233,6 @@ export function createConfluenceAdapter({
           } else if (probe.category === 'transient') {
             return { ok: false, reasonCode: REASON_CODES.TRANSIENT_API_ERROR };
           }
-          // 401/403/404 omitted from verifiedRemovedConfluenceIds -> triggers fail-closed CANNOT_VERIFY
         }
       }
 

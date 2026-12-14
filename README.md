@@ -1,27 +1,101 @@
-# 第二自然 / Codegeist 2026 — Context Checkpoint
+# Context Checkpoint (v3.0) — Codegeist 2026
 
-**研发启动包 v0.1 · 2026-12-07 · 规划与参考实现，不是已部署的 Forge 应用**
+> **Know when your coding agent is working from stale Jira & Confluence context.**  
+> Deterministic cross-product context drift detection, structural ADF section pinpointing, SHA-256 Merkle verification receipts, Project Drift Radar, 4-tool Atlassian MCP server (`rovo:mcp`), and native Rovo Sentinel Agent (`rovo:agent`) — built 100% on **Atlassian Forge** (`Runs on Atlassian` eligible, zero external egress, zero runtime LLM cost).
 
-目标：从 Jira 工作项交给人类或编码 Agent 时，创建可复核的上下文基线；在提交代码或继续执行前检查当前上下文是否变化，明确提示重新核对。以确定性证据替代模型对“上下文是否仍然有效”的猜测。
+---
 
-## 开始顺序
-1. 读 `01_strategy.md`（赛事、竞品、决策及止损门）。
-2. 读 `02_product_and_architecture.md`（唯一产品规格）。
-3. 把整个文件夹交给 Antigravity，先执行 `PROMPT_ANTIGRAVITY.md` 的 Phase 0，账户、授权、付款等由人确认。
-4. 将 `PROMPT_CODEX.md` 给 Codex，在独立分支实现及审查核心；`AGENTS.md` 是共同规程。不要同时修改同一文件。
-5. `03_acceptance_and_demo.md` 是交付门槛与英文演示草案；`04_submission.md` 是英文提交草案与清单；`SOURCES.md` 为核查入口。
+## Why Context Checkpoint Exists
 
-## 本地可执行参考实现（仅纯逻辑）
-无需 npm install，使用 Node.js 22+：
+Modern engineering teams hand Jira tasks off to AI coding agents (Claude Code, Cursor, Codex, Copilot, Rovo Dev). While the agent is writing code:
+1. A product manager updates **Section 2 ("Acceptance Criteria")** of the Jira description or publishes **version 13** of the linked **Confluence Architecture PRD**;
+2. A database engineer **reopens an upstream blocking Jira issue** (`Done → In Progress`) or cancels the **Parent Epic**.
 
-```sh
-node --test reference/checkpoint.test.mjs
+Checking `issue.updated` causes false alarms on harmless label/comment edits while remaining **100% blind** when a linked blocker reopens or a linked Confluence specification changes. Asking an LLM *"is my context still valid?"* invites hallucination. **Context Checkpoint** replaces guesswork with deterministic SHA-256 evidence and fail-closed `asUser()` permission safety.
+
+---
+
+## 4-Module Atlassian Forge Architecture
+
+```mermaid
+flowchart LR
+  subgraph AtlassianCloud["Atlassian Cloud (Caller Permissions via asUser)"]
+    J["Jira Issue + Parent + Subtasks + Blockers"]
+    C["Linked Confluence Specs (ADF AST + Version)"]
+    KVS[("Forge KVS (Owner-Hashed SHA-256 Fingerprints, Zero Plaintext)")]
+  end
+
+  subgraph ForgeApp["Context Checkpoint v3.0 (Forge nodejs24.x — Zero External Egress)"]
+    Core["Deterministic Canonical JSON + Structural ADF Profiler + Binary Merkle Tree"]
+    Panel["jira:issuePanel — 4-Tab Cockpit & 5-Tier SVG Topology"]
+    Radar["jira:projectPage — Context Drift Radar & JQL Batch Capture"]
+    MCP["rovo:mcp — 4 Deterministic MCP Tools"]
+    Agent["rovo:agent — Context Sentinel"]
+  end
+
+  subgraph DevWorkflow["Coding Agents & Git / CI Pipelines"]
+    IDE["Claude Code / Cursor / Codex / Rovo Studio"]
+    CI["cli/verify-receipt.mjs (Offline Merkle Proof CI Gate)"]
+  end
+
+  J --> Core
+  C --> Core
+  Core <--> KVS
+  Core --> Panel
+  Core --> Radar
+  Core --> MCP
+  MCP --> Agent
+  MCP <--> IDE
+  IDE -->|"Embeds ccp-receipt-v3"| CI
 ```
 
-`reference/checkpoint.mjs` 只演示指纹与判定，不调用 Jira、不提供 UI、不部署 Forge。不能当成参赛成品，也不能据此声称真实企业数据实验通过。
+| Forge Module | Key | Capability |
+|---|---|---|
+| `jira:issuePanel` | `context-checkpoint-panel` | 4-tab issue cockpit (`Scope & Structural Diff`, 5-tier `Topology Graph`, `Agent Handoff & CI Receipt`, `Audit Ledger`) + up to 5 named baseline slots (`default`, `coding-agent`, `pre-pr`, `qa-handoff`) |
+| `jira:projectPage` | `context-drift-radar-page` | Project-wide **Context Drift Radar** with live JQL untracked-issue discovery, one-click batch baseline capture, parallel `asUser()` re-verification, and Sprint Readiness Markdown export |
+| `rovo:mcp` | `context-checkpoint-mcp` | Exposes `capture-context-checkpoint`, `check-context-checkpoint`, `list-project-checkpoints`, and `get-handoff-receipt` via Atlassian MCP |
+| `rovo:agent` | `context-checkpoint-sentinel` | Native **Context Sentinel** Rovo Agent inside Jira & Rovo Chat governed by strict deterministic tool-first guardrails |
 
-## 主赛道与截止日期
-Apps for Software Teams；Best app with Atlassian MCP 为第一专项目标，Rovo Agent 为条件性扩展。北京时间 2026-12-23 04:00 截止；内部提交目标 12-21。只有用户确认实际选拔赛训练安排后才增加工作量。所有奖金不保证取得。
+---
 
-## 未确认事项
-账户、Forge CLI、产品权限、Rovo/MCP 启用、生产分享链接、中国大陆领奖操作、收费设置均未实测；选题未经用户访谈或企业现场验证；没有确认全球唯一性，工作名尚未商标检索。先做低成本门槛验证。默认不增加订阅，不调用 Forge LLM，不提交真实企业或个人资料给外部模型。
+## Key Technical Innovations
+
+1. **Zero-Plaintext Structural ADF AST Pinpointing (Jira & Confluence)**
+   - Decomposes Jira descriptions and Confluence `atlas_doc_format` pages into headings (`H1–H6`), task checklists (`taskItem`), code blocks (`codeBlock`), tables, and Smart Links.
+   - Stores **only** canonical SHA-256 section hashes and numeric counts in Forge KVS (zero raw confidential text), yet pinpoints exact live drifted sections (`Section "Acceptance Criteria" modified`, `Confluence PRD v5 → v6 · Section "Webhook Retry Policy" modified`).
+2. **Fail-Closed `asUser()` Permission Isolation**
+   - Every Jira and Confluence call runs strictly via `api.asUser()` (enforced by automated static red-team tests).
+   - Missing baseline links are probed under `asUser()` to separate genuine unlinks (`REVIEW_REQUIRED`) from `403`/`404` permission revocation (`CANNOT_VERIFY` with zero identifier, count, or title leakage), guarded by pre/post anchor TOCTOU re-reads.
+3. **Offline Cryptographic SHA-256 Merkle PR Receipts (`cli/verify-receipt.mjs`)**
+   - `get-handoff-receipt` embeds a `ccp-receipt-v3` JSON envelope with SHA-256 Merkle leaves and inclusion proofs inside the Markdown PR receipt.
+   - Drop-in Bitbucket Pipelines, GitHub Actions, and Git `pre-push` hooks (`examples/`) verify receipts mathematically offline with **zero Jira API tokens in CI**.
+
+---
+
+## Verification & 36-Scenario Cross-Product Benchmark
+
+Run the complete build, official `@forge/manifest` lint, 51 automated unit/contract/red-team/UI tests, and 36-scenario benchmark locally:
+
+```bash
+npm install
+npm run build:ui
+npm run lint:manifest
+npm test
+npm run benchmark
+```
+
+| Comparator (36 Frozen Synthetic Scenarios) | Exact 3-State Match | Alert Precision | Alert Recall | Fail-Closed `CANNOT_VERIFY` Safety |
+|---|---|---|---|---|
+| Static Handoff Snapshot *(no re-check)* | `12 / 36` | `0.0%` | `0.0%` | `0 / 12` |
+| `issue.updated` Timestamp Heuristic | `16 / 36` | `73.3%` | `45.8%` | `1 / 12` |
+| **Context Checkpoint v3.0** | **`36 / 36`** | **`100.0%`** | **`100.0%`** | **`12 / 12` (`0` unsafe green)** |
+
+---
+
+## Documentation Index
+- [Installation & Judge Walkthrough](docs/INSTALL.md)
+- [Verification & Benchmark Report](docs/TEST_REPORT.md)
+- [Technical Scope & Known Limitations](docs/LIMITATIONS.md)
+- [4-Minute Demo Video Script](docs/DEMO_VIDEO_SCRIPT.md)
+- [Devpost Submission Copy](docs/DEVPOST_SUBMISSION_READY.md)
+- [Independent Security / GPT-6.3 Audit Brief](docs/GPT63_AUDIT_BRIEF.md)

@@ -1,11 +1,11 @@
-# Devpost Submission Copy — Grand-Prize Edition v2.0 (`docs/DEVPOST_SUBMISSION_READY.md`)
+# Devpost Submission Copy — Grand-Prize Edition v3.0 (`docs/DEVPOST_SUBMISSION_READY.md`)
 
-> **IMPORTANT BEFORE SUBMITTING**: Replace every `[FILL AFTER LIVE DEPLOY]` placeholder with your real verified installation link, live E2E notes, and YouTube demo URL. Only check bonus categories (`Best App with Atlassian MCP` / `Best Rovo Agents`) after verifying those modules live on your test site!
+> **READY FOR SUBMISSION**: Production App ARI, Live Atlassian Cloud E2E results (`one-atlas-xgel.atlassian.net`), and Production Judge Installation Link are verified and filled in. Only replace `[INSERT PUBLIC YOUTUBE DEMO URL < 5:00]` after uploading your screen recording!
 
 ---
 
 - **Project Title**: Context Checkpoint
-- **Tagline**: Deterministic Jira & Confluence drift guard, Merkle receipts, and Rovo MCP tools for coding agents.
+- **Tagline**: Deterministic Jira & Confluence AST drift guard, Merkle CI receipts, and Rovo MCP tools for coding agents.
 - **Primary Category**: Apps for Software Teams
 - **Bonus Categories**:
   - Best App with Atlassian MCP (`rovo:mcp` — 4 deterministic tools)
@@ -14,41 +14,40 @@
 ---
 
 ## Inspiration
-Software teams increasingly hand Jira work items off to AI coding agents (Claude Code, Cursor, Codex, Rovo Dev) backed by rich connected context—acceptance criteria in Jira, upstream blocking tasks marked `Done`, and architecture specs in Confluence.
+Software teams increasingly hand Jira work items off to AI coding agents (Claude Code, Cursor, Codex, Rovo Dev) backed by rich connected context—acceptance criteria in Jira, parent epics, subtasks, upstream blocking tasks marked `Done`, and architecture PRDs in Confluence.
 
-An hour into implementation, reality shifts: a PM updates Section 2 of the Jira Acceptance Criteria, edits the linked Confluence PRD from `v12` to `v13`, or an engineer reopens an upstream database blocker. Relying on `issue.updated` timestamps creates alert fatigue on harmless label/comment edits while staying **100% blind** when a linked blocker reopens or a linked Confluence specification updates. Asking an LLM *"is my context still fresh?"* invites hallucination. Teams and agents need **deterministic, permission-safe proof** of whether the connected context they started with still holds.
+An hour into implementation, reality shifts: a PM updates **Section 2 ("Acceptance Criteria")** of the Jira description, publishes **v2** of the linked **Confluence Architecture PRD** modifying its *Webhook Retry Policy* section, or an engineer reopens an upstream database blocker (`CHK-1`). Relying on `issue.updated` timestamps creates false alarms on harmless label/comment edits while staying **100% blind** when a linked blocker reopens or a linked Confluence specification updates. Asking an LLM *"is my context still fresh?"* invites hallucination. Teams and agents need **deterministic, permission-safe proof** of whether the connected context they started with still holds.
 
 ## What it does
-**Context Checkpoint** is a 4-module, cross-product Atlassian Forge platform spanning **Jira Cloud**, **Confluence Cloud**, **Atlassian MCP (`rovo:mcp`)**, and **Rovo Agents (`rovo:agent`)**—with zero external egress and zero LLM token cost:
+**Context Checkpoint v3.0** is a 4-module, cross-product Atlassian Forge platform spanning **Jira Cloud**, **Confluence Cloud**, **Atlassian MCP (`rovo:mcp`)**, **Rovo Agents (`rovo:agent`)**, and **Git/CI Merge Gates**—with zero external egress (`Runs on Atlassian` eligible) and zero runtime LLM cost:
 
 1. **Jira Issue Cockpit (`jira:issuePanel`)**:
-   - **Multi-Slot Named Agent Baselines**: Capture up to 5 independent SHA-256 baselines per issue (`default`, `coding-agent`, `pre-pr`, `qa-handoff`) without ever storing raw confidential prose in Forge KVS.
-   - **Structural ADF Section & Facet Pinpointing**: Parses Atlassian Document Format ASTs into heading sections, checklists (`taskItem`), code blocks, tables, and embedded Smart Links—pinpointing *exact* modified sections (e.g., `Section "Acceptance Criteria" modified`, `Task checklist modified`) while ignoring noisy out-of-scope metadata (`assignee`, `labels`, comments, `Relates` links).
-   - **Cross-Product Confluence Spec Version Tracking**: Automatically discovers linked Confluence Cloud pages from Jira Remote Links and ADF Smart Links, catching spec version drift (`v12 → v13`) even when the Jira ticket itself was never touched.
-   - **Connected Context SVG Topology & Merkle PR Receipts**: Renders a native light/dark Atlassian Design Token SVG dependency/spec graph and generates one-click **Agent Handoff Contracts** and **SHA-256 Merkle Tree Verification Receipts (`CCP-V2-...`)** for Pull Requests.
+   - **Multi-Slot Named Agent Baselines**: Capture up to 5 independent SHA-256 baselines per work item (`default`, `coding-agent`, `pre-pr`, `qa-handoff`) without ever storing raw confidential prose in Forge KVS.
+   - **Cross-Product Structural ADF AST Pinpointing (Jira & Confluence)**: Parses both Jira descriptions and linked Confluence Cloud `atlas_doc_format` bodies into headings, checklists (`taskItem`), code blocks, tables, and Smart Links—pinpointing *exact* drifted sections (e.g., `Section "Acceptance Criteria" modified`, `Confluence PRD v1 → v2 · Section "Webhook Retry Policy" modified`) while ignoring noisy metadata (`assignee`, `labels`, comments, `Relates` links).
+   - **Full Work Hierarchy & 5-Tier SVG Topology**: Tracks Anchor issue, Parent Epic/Story, Direct Subtasks, Direct `Blocks` dependencies (across English & localized Jira sites), and Linked Confluence Specs in a native light/dark Atlassian Design Token SVG graph.
+   - **Agent Handoff Contracts & Cryptographic Merkle CI Receipts**: Generates one-click MCP guardrail prompts and `ccp-receipt-v3` Markdown receipts containing binary SHA-256 Merkle roots and per-leaf inclusion proofs.
 2. **Project Context Drift Radar (`jira:projectPage`)**:
-   - Project-sidebar command center that sweeps and re-verifies all of a user's active checkpoints across Jira and Confluence in parallel before standups or sprint releases, exporting a Markdown Readiness Report.
+   - Project command center with live JQL auto-discovery of untracked active issues, one-click batch baseline capture, parallel cross-product drift sweeps, and Markdown Sprint Readiness reports.
 3. **4-Tool Atlassian MCP Server (`rovo:mcp`)**:
-   - Exposes `capture-context-checkpoint`, `check-context-checkpoint`, `list-project-checkpoints`, and `get-handoff-receipt` so external coding agents can autonomously lock baselines at task start, verify freshness before opening a PR, and attach cryptographic proof.
-4. **Context Sentinel (`rovo:agent`)**:
-   - Native Rovo Agent inside Jira & Rovo Chat governed by strict anti-injection rules that invokes our deterministic Forge actions to audit issues or sweep projects on demand.
+   - Exposes `capture-context-checkpoint`, `check-context-checkpoint`, `list-project-checkpoints`, and `get-handoff-receipt` so external coding agents autonomously lock baselines at handoff, verify freshness before opening a PR, and attach cryptographic proof.
+4. **Context Sentinel (`rovo:agent`) & Offline CI Gate (`cli/verify-receipt.mjs`)**:
+   - Native **Context Sentinel** Rovo Agent inside Jira & Rovo Chat governed by strict tool-first anti-injection rules, paired with a zero-dependency `node cli/verify-receipt.mjs` CLI for Git `pre-push` hooks, Bitbucket Pipelines, and GitHub Actions (requiring zero Jira API tokens in CI).
 
 ## How we built it
-- **Forge Native Runtime (`nodejs24.x`)**: `@forge/api` (`read:jira-work`, `read:page:confluence`), `@forge/kvs` (`storage:app`), `@forge/resolver`, `@forge/bridge` (`view.theme.enable()`), `app.compatibility` (`jira: required: true, confluence: required: false`).
-- **Fail-Closed Security Architecture**: Every Jira and Confluence REST call runs strictly as `api.asUser()` (never `asApp()`). KVS keys and Project Radar indexes store zero plaintext summaries, descriptions, Confluence titles, or raw `accountId`s. Missing links are probed under `asUser()` to distinguish genuine unlinks (`REVIEW_REQUIRED`) from `403`/`404` permission revocation (`CANNOT_VERIFY` with zero identifier leakage), guarded by pre/post anchor TOCTOU re-reads and a 30-day read-time TTL.
+- **Forge Native Runtime (`nodejs24.x`)**: `@forge/api` (`read:jira-work`, `read:page:confluence`), `@forge/kvs` (`storage:app`), `@forge/resolver`, `@forge/bridge` (`view.theme.enable()`, auto-resizing Custom UI under strict default CSP with zero inline styles/scripts), `app.compatibility` (`jira: required: true, confluence: required: false`).
+- **Fail-Closed `asUser()` Security**: Every Jira and Confluence call runs strictly via `api.asUser()` (enforced by automated static red-team tests). KVS keys (`cp:v1:...`, `cp:v2:...`, `cpp:v2:...`) store zero plaintext summaries, descriptions, Confluence titles, or raw `accountId`s. Missing baseline links are probed under `asUser()` to distinguish genuine unlinks (`REVIEW_REQUIRED`) from `403`/`404` permission revocation (`CANNOT_VERIFY` with zero identifier leakage), guarded by pre/post anchor TOCTOU re-reads and a 30-day read-time TTL.
 
-## Verification & Synthetic Benchmark
-Validated by **43 automated unit, security ACL, cross-product, SSR strict-CSP, and `@forge/manifest` validation tests**, plus a **36-scenario frozen synthetic benchmark** (`12 UNCHANGED`, `12 REVIEW_REQUIRED`, `12 CANNOT_VERIFY`):
-- **Context Checkpoint v2.0**: **`36/36` exact 3-state match** (`100.0%` alert precision, `100.0%` recall, `12/12` fail-closed `CANNOT_VERIFY` handling, `0` unsafe green fallbacks).
-- **`issue.updated` Timestamp Heuristic Baseline**: `73.3%` precision / `45.8%` recall (`4` false positives on metadata edits, `13` false negatives across blocker reopenings, Confluence spec updates, and revoked permissions).
-- Live E2E verification: `[FILL AFTER LIVE DEPLOY: summarize your live Jira + Confluence + Rovo Studio verification]`.
+## Verification, Benchmark & Live Cloud E2E
+- **51 / 51 Automated Tests**: Unit, security ACL, cross-product AST, SSR strict-CSP, `@forge/manifest` validation, offline CI Merkle tamper detection, and 5 static red-team security scanner tests.
+- **36-Scenario Frozen Synthetic Benchmark**: Context Checkpoint achieved **`36/36` exact 3-state match** (`100.0%` precision, `100.0%` recall, `12/12` fail-closed `CANNOT_VERIFY` safety), compared against `73.3%` precision / `45.8%` recall for an `issue.updated` timestamp baseline.
+- **Live Cloud E2E Verification (`one-atlas-xgel.atlassian.net`)**: Verified live across Jira (`CHK-1`, `CHK-2`, `CHK-3`), Confluence (`Invoice Export Architecture PRD`, `#4227350`), and Rovo Chat (`Context Sentinel`): captured `coding-agent` baseline (`CCP-V3-FA42243DCF55`), performed live edits to Jira *Acceptance Criteria*, reopened blocker `CHK-1`, and published `v2` of Confluence *Webhook Retry Policy*, confirming exact 3-way AST section pinpointing (`CCP-V3-7D9274C0477A`, `REVIEW_REQUIRED`) and offline CI Merkle proof verification with zero Forge Lambda errors.
 
 ## Testing Instructions for Judges
-1. **Install Link**: `[FILL AFTER LIVE DEPLOY]`
-2. **Walkthrough**:
-   - Open any Jira issue linked to a `Blocks` dependency (and optionally a Confluence page) -> open **Context Checkpoint** -> select `coding-agent` -> click **Capture checkpoint** (`Unchanged`).
-   - View the **Topology Graph** and copy the **Agent Handoff Prompt** / **PR Receipt**.
-   - Edit a section of the Jira description, reopen the blocking issue, or update the linked Confluence page -> click **Re-check** (`Review required` with exact section & version diff).
-   - Open **Context Drift Radar** in the Jira Project sidebar -> click **Sweep & Re-verify All**.
-   - Invoke **Context Sentinel** in Rovo Chat or call `check-context-checkpoint` via **Rovo Studio / Atlassian MCP**.
-3. **Demo Video**: `[FILL AFTER LIVE DEPLOY: Public YouTube URL < 5:00]`
+1. **Production Installation Link (Jira + Optional Confluence)**:
+   `https://developer.atlassian.com/console/install/66607ee2-c51e-4fe6-8624-8173eb44f9ef?signature=AYABeB3wYSXzeGle5DpSk%2BrxKhcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBwcxVM6oMk1oz0OGOKcNm%2FAAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDOV%2FO2UJEDGjHyhzfgIBEIA79QnbMyVA2W3KJYvfwpntNrAKWs3DegkGub5yCQpyd2kVXS7UaRyR4jo1xgzLA%2FInxfoXbgsCUPqazf8AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgFzit8dbBVstw%2Fffy%2FNaf1XAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMIYAB%2FW85yD9c7Dv1AgEQgDsnyTO1oHv%2FLVFRq5z9zCbgyvZzqVB6OWK1PhYbSmeHNPCe%2BxKIvPlOJBk0%2Bg1QeRGQDdF61%2FA4OUfcgAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbhy25r0MiaS8nXZC%2B5mLt8AAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwn0%2BiRM8HTgfCrUBMCARCAO0DV0trYAaxUP9jfyU8qvPHNzfyl1hCxfb9zBNqexk6ONAHsk4xPkJCII8F1%2FlIlY6W0aLkEJDt3v0ZjAgAAAAAMAAAQAAAAAAAAAAAAAAAAAJYpsxIqmfw0Hy%2BjE3O90vL%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJfiaftC1RzOYJP9Ov6K%2FHOURuZOYGmd%2ByVCzpAApEmwhbodauy8AJO4wSOVxpnQ1RGFtDRLIgruT2%2BFMEbp1pzwGk%3D&product=jira&product=confluence`
+2. **3-Minute Judge Walkthrough**:
+   - Create `PROJ-1` (`Done`) and `PROJ-2` (`is blocked by PROJ-1`), and optionally link a Confluence page URL in `PROJ-2`'s description.
+   - Open **Context Checkpoint** on `PROJ-2` -> select slot `coding-agent` -> click **Capture checkpoint** (`Unchanged`) -> inspect **Topology Graph** and **Agent Handoff & CI Receipt**.
+   - Edit a section of `PROJ-2`'s description, reopen `PROJ-1`, or update a section of the linked Confluence page -> click **Re-check** (`Review required` with exact section & version diff).
+   - Open **Ask Rovo -> Context Sentinel** (or call `check-context-checkpoint` / `list-project-checkpoints` via Rovo Studio MCP) and open **Context Drift Radar** in the Jira project navigation.
+3. **Demo Video**: `[INSERT PUBLIC YOUTUBE DEMO URL < 5:00]`
