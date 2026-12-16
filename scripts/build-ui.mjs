@@ -78,6 +78,9 @@ await esbuild.build({
   target: ['es2020'],
   format: 'iife',
   outfile: path.join(rootDir, 'preview', 'demo-bundle.js'),
+  alias: {
+    '@forge/bridge': path.join(rootDir, 'preview', 'src', 'forgeBridgeStub.js'),
+  },
   define: { 'process.env.NODE_ENV': '"production"' },
 });
 

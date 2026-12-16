@@ -34,11 +34,20 @@ function initialWorld() {
 }
 
 function DemoShell() {
-  const [surface, setSurface] = useState('issue'); // 'issue' | 'radar'
-  const [darkMode, setDarkMode] = useState(false);
+  const params =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+  const cleanMode = params.get('clean') === '1';
+  const initialSurface = params.get('surface') || 'issue';
+  const initialDark = params.get('theme') === 'dark';
+  const [surface, setSurface] = useState(initialSurface); // 'issue' | 'radar' | 'confluence'
+  const [darkMode, setDarkMode] = useState(initialDark);
   const [panelKey, setPanelKey] = useState(1);
   const [lastMcpJson, setLastMcpJson] = useState(null);
   const worldRef = useRef(initialWorld());
+
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-color-mode', darkMode ? 'dark' : 'light');
+  }
 
   const toggleTheme = () => {
     const next = !darkMode;
@@ -53,7 +62,7 @@ function DemoShell() {
     const curSumH = simpleHex(w.summary);
     const curDescH = simpleHex(`${w.acSection}|${w.apiSection}|${w.checklistDone}`);
     const curRoot = simpleHex(`${curSumH}|${curDescH}|${w.dep2Status}|${w.confVersion}`);
-    const receiptId = `CCP-V2-${curRoot.slice(0, 12).toUpperCase()}`;
+    const receiptId = `CCP-V3-${curRoot.slice(0, 12).toUpperCase()}`;
 
     const availableSlots = Object.entries(w.slots).map(([slot, b]) => ({
       slot,
@@ -209,7 +218,7 @@ function DemoShell() {
         handoffPrompt: [
           `# Context Checkpoint — Agent Handoff Contract (CHK-1)`,
           `- **Baseline Slot**: \`${slotName}\``,
-          `- **Receipt ID**: \`CCP-V2-${base.root.slice(0, 12).toUpperCase()}\``,
+          `- **Receipt ID**: \`CCP-V3-${base.root.slice(0, 12).toUpperCase()}\``,
           `- **Baseline Merkle Root**: \`${base.root}\``,
           `- **Mandatory Check**: Call \`check-context-checkpoint\` with \`{ "issueKey": "CHK-1", "slot": "${slotName}" }\` before opening PR.`,
         ].join('\n'),
@@ -425,7 +434,7 @@ function DemoShell() {
               changes: [],
               structuralSectionChanges: [],
               reasonCodes: [],
-              receiptId: 'CCP-V2-89AB4412F09C',
+              receiptId: 'CCP-V3-89AB4412F09C',
             },
             {
               issueKey: 'CHK-12',
@@ -441,7 +450,7 @@ function DemoShell() {
               changes: [],
               structuralSectionChanges: [],
               reasonCodes: ['SOURCE_UNAVAILABLE'],
-              receiptId: 'CCP-V2-3E19D04CC120',
+              receiptId: 'CCP-V3-3E19D04CC120',
             },
           ];
 
@@ -525,8 +534,41 @@ function DemoShell() {
     setPanelKey((k) => k + 1);
   };
 
+  if (typeof window !== 'undefined') {
+    window.__cpDemo = {
+      setSurface,
+      setDarkMode: (next) => {
+        setDarkMode(Boolean(next));
+        document.documentElement.setAttribute('data-color-mode', next ? 'dark' : 'light');
+      },
+      mutateAdf: () =>
+        triggerWorldMutation((w) => {
+          w.acSection =
+            'UTF-8 CSV + Parquet output, columns: id, issued_at, tax_id, total_cents; max 50,000 rows.';
+          w.checklistDone = 2;
+        }),
+      mutateBlocker: () =>
+        triggerWorldMutation((w) => {
+          w.dep2Status = 'Open';
+        }),
+      mutateConfluence: () =>
+        triggerWorldMutation((w) => {
+          w.confVersion += 1;
+        }),
+      revokeDep: () =>
+        triggerWorldMutation((w) => {
+          w.dep2Readable = false;
+        }),
+      resetWorld: () => {
+        worldRef.current = initialWorld();
+        setPanelKey((k) => k + 1);
+      },
+    };
+  }
+
   return (
     <div className="cp-radar-shell">
+      {!cleanMode && (
       <div className="cp-confirm-box">
         <div className="cp-row-top">
           <strong>
@@ -620,6 +662,7 @@ function DemoShell() {
           </button>
         </div>
       </div>
+      )}
 
       <div className="cp-section">
         {surface === 'issue' ? (
@@ -631,7 +674,7 @@ function DemoShell() {
         )}
       </div>
 
-      {lastMcpJson && (
+      {!cleanMode && lastMcpJson && (
         <section className="cp-section">
           <div className="cp-section-header">
             <span>Equivalent 4-Tool Rovo MCP / Context Sentinel Agent Output</span>
