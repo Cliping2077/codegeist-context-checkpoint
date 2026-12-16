@@ -25,5 +25,7 @@ Context Checkpoint is engineered so **zero confidential ticket prose, raw issue 
 - **Automatic Expiry:** Captured baselines enforce a 30-day freshness TTL (`EXPIRED_BASELINE`).
 - **Immediate User Deletion:** Users can permanently delete any personal checkpoint slot at any time directly from the **Context Checkpoint** Jira Issue Panel (`Delete` button). Uninstalling the app removes its Forge app storage per Atlassian's standard Forge data lifecycle policies.
 
-## 6. Contact
-For privacy or security inquiries regarding Context Checkpoint, open an issue on the project's public GitHub repository or contact the developer via the support channel listed on the app's Atlassian distribution/listing page.
+## 6. Contact & Public Repository
+For privacy, security, or support inquiries regarding Context Checkpoint, please open an issue at:
+- **Repository & Issue Tracker:** https://github.com/Cliping2077/codegeist-context-checkpoint/issues
+- **Privacy Policy URL:** https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/PRIVACY.md

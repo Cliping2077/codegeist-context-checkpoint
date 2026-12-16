@@ -6,6 +6,8 @@
 
 - **Project Title**: Context Checkpoint
 - **Tagline**: Cryptographic Jira & Confluence AST drift guard, Workflow & CI Merkle gates, and Rovo MCP + SKILL.md for coding agents.
+- **Public Code Repository URL**: `https://github.com/Cliping2077/codegeist-context-checkpoint`
+- **Public Privacy Policy URL**: `https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/PRIVACY.md`
 - **Primary Category**: Apps for Software Teams
 - **Bonus Categories**:
   - Best App with Atlassian MCP (`rovo:mcp` 4-tool server + open-source `skills/context-checkpoint/SKILL.md` for Claude Code, Cursor & Codex)

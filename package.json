@@ -1,7 +1,11 @@
 {
   "name": "context-checkpoint-forge",
-  "version": "4.0.0",
-  "private": true,
+  "version": "4.1.0",
+  "private": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Cliping2077/codegeist-context-checkpoint.git"
+  },
   "description": "Context Checkpoint — Atlassian Forge app for Jira and Rovo MCP that deterministically verifies whether task and blocking dependency context changed since handoff.",
   "type": "module",
   "main": "src/index.js",

@@ -651,6 +651,33 @@ export default function App({
                 )}
               </div>
               <p className="cp-banner-text">{report.recommendation}</p>
+              <div className="cp-tag-list">
+                <span
+                  className={
+                    report.status === 'UNCHANGED'
+                      ? 'cp-lozenge cp-lozenge-same'
+                      : report.status === 'REVIEW_REQUIRED'
+                      ? 'cp-lozenge cp-lozenge-changed'
+                      : report.status === 'CANNOT_VERIFY'
+                      ? 'cp-lozenge cp-lozenge-unknown'
+                      : 'cp-lozenge cp-lozenge-none'
+                  }
+                >
+                  Jira Workflow Gate: {report.status === 'UNCHANGED' ? 'Pass' : 'Blocked'}
+                </span>
+                <span
+                  className={
+                    report.status === 'UNCHANGED'
+                      ? 'cp-lozenge cp-lozenge-same'
+                      : 'cp-lozenge cp-lozenge-none'
+                  }
+                >
+                  CI Merkle Gate: {report.status === 'UNCHANGED' ? 'Verified' : 'Hold'}
+                </span>
+                <span className="cp-lozenge cp-lozenge-info">
+                  Rovo Skill + MCP v2: Active
+                </span>
+              </div>
             </section>
 
             {report.unavailableNotice && (
@@ -1134,6 +1161,31 @@ export default function App({
                   <pre className="cp-preview">
                     {report.artifacts?.prReceipt || 'Verification receipt unavailable.'}
                   </pre>
+                </div>
+
+                <div className="cp-row">
+                  <div className="cp-row-top">
+                    <span className="cp-row-label">
+                      3. External IDE Agent &amp; Offline CI Gate Quick-Start (`SKILL.md` + MCP v2)
+                    </span>
+                    <button
+                      type="button"
+                      className="cp-btn"
+                      onClick={() =>
+                        handleCopyText(
+                          'MCP & CI Quick-Start',
+                          `claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
+                            issueKey || report.scope?.anchorKey || 'PROJ-123'
+                          } --max-age-minutes 120`
+                        )
+                      }
+                    >
+                      Copy CLI Commands
+                    </button>
+                  </div>
+                  <pre className="cp-preview">{`# 1. Connect Claude Code / Cursor / Codex to Atlassian MCP v2 + skills/context-checkpoint/SKILL.md\nclaude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\n\n# 2. Verify ccp-receipt-v3 Merkle proof offline in Git/CI (zero Jira credentials required)\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
+                    issueKey || report.scope?.anchorKey || 'PROJ-123'
+                  } --max-age-minutes 120`}</pre>
                 </div>
               </section>
             )}
