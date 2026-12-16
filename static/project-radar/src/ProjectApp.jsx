@@ -46,6 +46,34 @@ async function copyTextSafe(text) {
   return false;
 }
 
+function FreshnessDonut({ percent = 100, hasDrift = false, hasUnknown = false }) {
+  const safePct = Math.max(0, Math.min(100, Number(percent) || 0));
+  const circumference = 163.36; // 2 * pi * 26
+  const filled = ((safePct / 100) * circumference).toFixed(1);
+  const arcCls = hasUnknown && safePct < 100
+    ? 'cp-ring-arc-unknown'
+    : hasDrift || safePct < 100
+    ? 'cp-ring-arc-changed'
+    : 'cp-ring-arc-same';
+
+  return (
+    <svg className="cp-donut-svg" viewBox="0 0 68 68" aria-label={`Freshness ${safePct} percent`}>
+      <circle className="cp-ring-track" cx="34" cy="34" r="26" />
+      <circle
+        className={arcCls}
+        cx="34"
+        cy="34"
+        r="26"
+        strokeDasharray={`${filled} ${circumference}`}
+        transform="rotate(-90 34 34)"
+      />
+      <text className="cp-donut-label" x="34" y="34">
+        {safePct}%
+      </text>
+    </svg>
+  );
+}
+
 export default function ProjectApp({
   bridge = { invoke, view, router },
   initialData = null,
@@ -53,6 +81,7 @@ export default function ProjectApp({
   const [data, setData] = useState(initialData);
   const [busy, setBusy] = useState(!initialData);
   const [filter, setFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
   const [quickKey, setQuickKey] = useState('');
   const [errorMsg, setErrorMsg] = useState(null);
   const [copiedMsg, setCopiedMsg] = useState(null);
@@ -157,8 +186,21 @@ export default function ProjectApp({
   const summary = data?.summary;
   const allItems = data?.items || [];
   const untrackedItems = data?.untrackedItems || [];
-  const filteredItems =
-    filter === 'ALL' ? allItems : allItems.filter((it) => it.status === filter);
+  const queryNorm = searchQuery.trim().toLowerCase();
+  const filteredItems = allItems.filter((it) => {
+    if (filter !== 'ALL' && it.status !== filter) return false;
+    if (!queryNorm) return true;
+    const hay = [
+      it.issueKey || '',
+      it.summary || '',
+      it.slot || '',
+      it.receiptId || '',
+      ...(it.structuralSectionChanges || []),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(queryNorm);
+  });
 
   return (
     <div className="cp-radar-shell" aria-busy={busy}>
@@ -230,33 +272,48 @@ export default function ProjectApp({
 
       {summary && (
         <section className="cp-kpi-grid" aria-label="Project context health summary">
-          <div className="cp-kpi-card">
-            <span className="cp-kpi-label">Active Checkpoints</span>
-            <span className="cp-kpi-value">{summary.totalTracked}</span>
-            <span className="cp-row-meta">
-              {untrackedItems.length} untracked project issue(s) discovered
-            </span>
+          <div className="cp-kpi-card cp-kpi-card-hero">
+            <FreshnessDonut
+              percent={summary.freshnessRatePercent}
+              hasDrift={summary.reviewRequiredCount > 0}
+              hasUnknown={summary.cannotVerifyCount > 0}
+            />
+            <div className="cp-kpi-stack">
+              <span className="cp-kpi-label">Sprint Freshness</span>
+              <span className="cp-kpi-value">{summary.totalTracked} Tracked</span>
+              <span className="cp-row-meta">
+                {untrackedItems.length} untracked discovered via JQL
+              </span>
+            </div>
           </div>
-          <div className="cp-kpi-card">
+          <div className="cp-kpi-card cp-kpi-card-same">
             <span className="cp-kpi-label">Verified Fresh</span>
             <span className="cp-kpi-value">{summary.unchangedCount}</span>
-            <span className="cp-row-meta">Freshness rate: {summary.freshnessRatePercent}%</span>
+            <span className="cp-row-meta">Merkle roots matched · Workflow &amp; CI Ready</span>
           </div>
-          <div className="cp-kpi-card">
+          <div className="cp-kpi-card cp-kpi-card-changed">
             <span className="cp-kpi-label">Review Required (Drifted)</span>
             <span className="cp-kpi-value">{summary.reviewRequiredCount}</span>
             <span className="cp-row-meta">ADF section, hierarchy, blocker, or Confluence drift</span>
           </div>
-          <div className="cp-kpi-card">
+          <div className="cp-kpi-card cp-kpi-card-unknown">
             <span className="cp-kpi-label">Cannot Verify / Expired</span>
             <span className="cp-kpi-value">{summary.cannotVerifyCount}</span>
-            <span className="cp-row-meta">Fail-closed permission or TTL guard</span>
+            <span className="cp-row-meta">Fail-closed asUser() permission or TTL guard</span>
           </div>
         </section>
       )}
 
       <div className="cp-slotbar" role="toolbar" aria-label="Filter and quick capture">
         <div className="cp-slot-pills">
+          <input
+            type="text"
+            className="cp-search-input"
+            placeholder="Search issue, slot, section, or receipt…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search tracked checkpoints"
+          />
           <span className="cp-row-meta">Filter:</span>
           {[
             ['ALL', `All (${allItems.length})`],

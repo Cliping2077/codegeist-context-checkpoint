@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { validateForgeManifest } from '../scripts/validate-manifest.mjs';
 import * as entryHandlers from '../src/index.js';
 
-test('Official @forge/manifest FullValidationProcessor passes 6-module v4.0 manifest.yml with 0 errors and all 7 function handlers resolve', async () => {
+test('Official @forge/manifest FullValidationProcessor passes 7-module v5.0 manifest.yml with 0 errors and all 9 function handlers resolve', async () => {
   const res = await validateForgeManifest();
   assert.equal(res.success, true, `Manifest errors: ${JSON.stringify(res.errors)}`);
   assert.deepEqual(res.errors, []);
@@ -12,6 +12,8 @@ test('Official @forge/manifest FullValidationProcessor passes 6-module v4.0 mani
     'panelHandler',
     'projectHandler',
     'workflowValidatorHandler',
+    'confluenceHandler',
+    'confluenceBylinePropsHandler',
     'mcpCaptureHandler',
     'mcpCheckHandler',
     'mcpListProjectHandler',

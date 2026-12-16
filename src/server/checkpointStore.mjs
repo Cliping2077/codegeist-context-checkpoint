@@ -95,6 +95,25 @@ export function buildProjectIndexKey({ installScope, accountId, projectKey }) {
   return `cpp:v2:${digest}`;
 }
 
+export function buildConfluenceIndexKey({ installScope, accountId, pageId }) {
+  if (typeof accountId !== 'string' || accountId.trim().length < 3) {
+    throw new StoreSecurityError(REASON_CODES.UNTRUSTED_CONTEXT, 'Invalid accountId');
+  }
+  if (typeof installScope !== 'string' || installScope.trim().length < 2) {
+    throw new StoreSecurityError(REASON_CODES.UNTRUSTED_CONTEXT, 'Invalid installScope');
+  }
+  if (!isValidIssueId(String(pageId || ''))) {
+    throw new StoreSecurityError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid Confluence pageId');
+  }
+  const digest = createHash('sha256')
+    .update(
+      `cpconf:v2|${installScope.trim()}|${accountId.trim()}|${String(pageId).trim()}`,
+      'utf8'
+    )
+    .digest('hex');
+  return `cpc:v2:${digest}`;
+}
+
 async function resolveDefaultKvs() {
   const mod = await import('@forge/kvs');
   return mod.kvs || mod.default?.kvs || mod.default;
@@ -159,6 +178,17 @@ export function createCheckpointStore({
       const ownerHash = computeOwnerHash(installScope, accountId);
       const client = await getClient();
 
+      // Inspect previous snapshot (if any) to cleanly reconcile reverse Confluence page indexes
+      const prevRecord = await client.get(key);
+      const prevConfIds =
+        prevRecord &&
+        prevRecord.ownerHash === ownerHash &&
+        Array.isArray(prevRecord.snapshot?.confluencePages)
+          ? prevRecord.snapshot.confluencePages
+              .map((p) => String(p?.id || ''))
+              .filter((id) => isValidIssueId(id))
+          : [];
+
       // Update per-issue slot directory (enforces MAX_SLOTS_PER_ISSUE)
       const slotIdxKey = buildSlotIndexKey({ installScope, accountId, anchorId });
       const existingSlotDir = await client.get(slotIdxKey);
@@ -218,6 +248,48 @@ export function createCheckpointStore({
         });
       }
 
+      // Maintain zero-plaintext reverse Confluence spec index (`cpc:v2:...`) for bidirectional Confluence Byline!
+      const nextConfPages = Array.isArray(snapshot.confluencePages) ? snapshot.confluencePages : [];
+      const nextConfMap = new Map(
+        nextConfPages
+          .filter((p) => p && isValidIssueId(String(p.id || '')))
+          .map((p) => [String(p.id), p.versionNumber])
+      );
+
+      for (const oldPageId of prevConfIds) {
+        if (!nextConfMap.has(oldPageId)) {
+          const cKey = buildConfluenceIndexKey({ installScope, accountId, pageId: oldPageId });
+          const cRec = await client.get(cKey);
+          if (cRec && cRec.ownerHash === ownerHash && Array.isArray(cRec.items)) {
+            const kept = cRec.items.filter(
+              (it) => !(it.anchorId === anchorId && it.slot === cleanSlot)
+            );
+            if (kept.length === 0) await client.delete(cKey);
+            else await client.set(cKey, { ownerHash, items: kept });
+          }
+        }
+      }
+
+      for (const [pageId, capturedVersionNumber] of nextConfMap.entries()) {
+        const cKey = buildConfluenceIndexKey({ installScope, accountId, pageId });
+        const cRec = await client.get(cKey);
+        let cItems =
+          cRec && cRec.ownerHash === ownerHash && Array.isArray(cRec.items)
+            ? cRec.items.filter((it) => it && isValidIssueId(it.anchorId))
+            : [];
+        cItems = cItems.filter((it) => !(it.anchorId === anchorId && it.slot === cleanSlot));
+        cItems.unshift({
+          anchorId,
+          slot: cleanSlot,
+          capturedVersionNumber,
+          capturedAt: snapshot.capturedAt,
+        });
+        await client.set(cKey, {
+          ownerHash,
+          items: cItems.slice(0, LIMITS.MAX_PROJECT_INDEX_ITEMS),
+        });
+      }
+
       return { savedAt: snapshot.capturedAt, slot: cleanSlot };
     },
 
@@ -273,12 +345,51 @@ export function createCheckpointStore({
       );
     },
 
+    async listConfluenceImpactItems({ installScope, accountId, pageId }) {
+      if (!isValidIssueId(String(pageId || ''))) return [];
+      const expectedOwnerHash = computeOwnerHash(installScope, accountId);
+      const client = await getClient();
+      const cKey = buildConfluenceIndexKey({
+        installScope,
+        accountId,
+        pageId: String(pageId).trim(),
+      });
+      const cRec = await client.get(cKey);
+      if (!cRec || cRec.ownerHash !== expectedOwnerHash || !Array.isArray(cRec.items)) {
+        return [];
+      }
+      return cRec.items.filter(
+        (it) => it && isValidIssueId(it.anchorId) && typeof it.slot === 'string'
+      );
+    },
+
     async remove({ installScope, accountId, anchorId, slot = 'default', projectKey = null }) {
       const cleanSlot = normalizeSlotName(slot);
       const key = buildCheckpointKey({ installScope, accountId, anchorId, slot: cleanSlot });
       const expectedOwnerHash = computeOwnerHash(installScope, accountId);
       const client = await getClient();
+      const existingRec = await client.get(key);
       await client.delete(key);
+
+      if (
+        existingRec &&
+        existingRec.ownerHash === expectedOwnerHash &&
+        Array.isArray(existingRec.snapshot?.confluencePages)
+      ) {
+        for (const pg of existingRec.snapshot.confluencePages) {
+          const pid = String(pg?.id || '');
+          if (!isValidIssueId(pid)) continue;
+          const cKey = buildConfluenceIndexKey({ installScope, accountId, pageId: pid });
+          const cRec = await client.get(cKey);
+          if (cRec && cRec.ownerHash === expectedOwnerHash && Array.isArray(cRec.items)) {
+            const kept = cRec.items.filter(
+              (it) => !(it.anchorId === anchorId && it.slot === cleanSlot)
+            );
+            if (kept.length === 0) await client.delete(cKey);
+            else await client.set(cKey, { ownerHash: expectedOwnerHash, items: kept });
+          }
+        }
+      }
 
       const slotIdxKey = buildSlotIndexKey({ installScope, accountId, anchorId });
       const dir = await client.get(slotIdxKey);

@@ -3,6 +3,10 @@ export { handler as panelHandler } from './server/resolver.mjs';
 export { projectHandler } from './server/projectResolver.mjs';
 export { workflowValidatorHandler } from './server/workflowValidator.mjs';
 export {
+  confluenceHandler,
+  confluenceBylinePropsHandler,
+} from './server/confluenceResolver.mjs';
+export {
   captureContextCheckpoint as mcpCaptureHandler,
   checkContextCheckpoint as mcpCheckHandler,
   listProjectCheckpoints as mcpListProjectHandler,

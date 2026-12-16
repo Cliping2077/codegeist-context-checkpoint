@@ -1,7 +1,7 @@
-# Context Checkpoint (v4.0) — Codegeist 2026
+# Context Checkpoint (v5.0) — Codegeist 2026
 
-> **Know when your coding agent is working from stale Jira & Confluence context — and block drifted work across IDE, Jira Workflows, and CI.**  
-> Deterministic cross-product context drift detection, structural ADF section pinpointing, SHA-256 Merkle verification receipts, Project Drift Radar, Native Jira Workflow Transition Gate (`jira:workflowValidator`), 4-tool Atlassian MCP server (`rovo:mcp`), Native Rovo Skill (`rovo:skill`) + Open-Source Coding Agent Skill Pack (`SKILL.md` / Cursor / Claude Code), and Context Sentinel Agent (`rovo:agent`) — built 100% on **Atlassian Forge** (`Runs on Atlassian` eligible, zero external egress, zero runtime LLM cost).
+> **Bidirectional Jira ↔ Confluence cryptographic drift guard for AI coding agents, workflow transitions, and offline CI pipelines.**  
+> 7 native Atlassian Forge modules: Interactive Jira Issue Cockpit (`jira:issuePanel`), Project Context Drift Radar (`jira:projectPage`), **Bidirectional Confluence Spec Lock Byline (`confluence:contentBylineItem` + dynamic live lock counter)**, Native Jira Workflow Transition Gate (`jira:workflowValidator`), 4-tool Atlassian MCP server (`rovo:mcp`), Native Rovo Skill (`rovo:skill`) + Open-Source `SKILL.md` Pack, and Assignable Context Sentinel Agent (`rovo:agent`) — built 100% on **Atlassian Forge** (`Runs on Atlassian` eligible, zero external egress, read-only scopes, zero runtime LLM cost).
 
 ---
 
@@ -15,7 +15,7 @@ Checking `issue.updated` causes false alarms on harmless label/comment edits whi
 
 ---
 
-## 6-Module Atlassian Forge Architecture
+## 7-Module Bidirectional Atlassian Forge Architecture
 
 ```mermaid
 flowchart LR
@@ -55,8 +55,9 @@ flowchart LR
 
 | Forge Module | Key | Capability |
 |---|---|---|
-| `jira:issuePanel` | `context-checkpoint-panel` | 4-tab issue cockpit (`Scope & Structural Diff`, 5-tier `Topology Graph`, `Agent Handoff & CI Receipt`, `Audit Ledger`) + up to 5 named baseline slots (`default`, `coding-agent`, `pre-pr`, `qa-handoff`) — **works 100% deterministically even on Rovo-disabled sandboxes** |
-| `jira:projectPage` | `context-drift-radar-page` | Project-wide **Context Drift Radar** with live JQL untracked-issue discovery, one-click batch baseline capture, parallel `asUser()` re-verification, and Sprint Readiness Markdown export |
+| `jira:issuePanel` | `context-checkpoint-panel` | Flagship 4-tab cockpit with Radial Integrity Ring, ADF Section Heatmap, Click-to-Inspect Curved Bezier SVG Topology, Visual Binary Merkle Tree Diagram, & up to 5 named slots (`default`, `coding-agent`, `pre-pr`, `qa-handoff`) — **works 100% deterministically even on Rovo-disabled sandboxes** |
+| `jira:projectPage` | `context-drift-radar-page` | Project-wide **Context Drift Radar** with Freshness Donut Gauge, live search & filter pills, JQL untracked-issue discovery, one-click batch baseline capture, parallel `asUser()` sweeps, and Sprint Readiness Markdown export |
+| `confluence:contentBylineItem` | `context-checkpoint-confluence-byline` | **Bidirectional Confluence Spec Lock Radar**: live `dynamicProperties` badge directly beneath the Confluence page title warning PMs/architects how many active Jira coding-agent baselines are locked to this PRD version (`v1 -> v2` drift & blocked transition alerts) |
 | `jira:workflowValidator` | `context-checkpoint-workflow-gate` | **Native Jira Workflow Transition Gate** (`company-managed` & `team-managed`) blocking transitions when active checkpoints exhibit `REVIEW_REQUIRED` drift, `CANNOT_VERIFY`, or `NO_CHECKPOINT` — using **zero write scopes and zero `asApp()` escalation** |
 | `rovo:mcp` | `context-checkpoint-mcp` | Exposes `capture-context-checkpoint`, `check-context-checkpoint`, `list-project-checkpoints`, and `get-handoff-receipt` via Atlassian Rovo MCP v2 (`https://mcp.atlassian.com/v2/mcp`) |
 | `rovo:skill` | `context-checkpoint-skill` | Dual-use **Agent Skill (`skills/context-checkpoint/SKILL.md`)** deployed natively into Rovo AND ready to drop directly into Claude Code (`examples/CLAUDE.md`), Cursor (`.cursor/rules/context-checkpoint.mdc`), Codex, or Antigravity |
@@ -80,7 +81,7 @@ Connect external coding agents directly to Context Checkpoint's `rovo:mcp` tools
 
 ## Verification & 36-Scenario Cross-Product Benchmark
 
-Run the complete build, official `@forge/manifest` lint, **54 automated unit/contract/red-team/workflow/skill/UI tests**, and 36-scenario benchmark locally:
+Run the complete build, official `@forge/manifest` lint, **57 automated unit/contract/red-team/workflow/skill/Confluence/UI tests**, and 36-scenario benchmark locally:
 
 ```bash
 npm install
@@ -94,7 +95,7 @@ npm run benchmark
 |---|---|---|---|---|
 | Static Handoff Snapshot *(no re-check)* | `12 / 36` | `0.0%` | `0.0%` | `0 / 12` |
 | `issue.updated` Timestamp Heuristic | `16 / 36` | `73.3%` | `45.8%` | `1 / 12` |
-| **Context Checkpoint v4.0** | **`36 / 36`** | **`100.0%`** | **`100.0%`** | **`12 / 12` (`0` unsafe green)** |
+| **Context Checkpoint v5.0** | **`36 / 36`** | **`100.0%`** | **`100.0%`** | **`12 / 12` (`0` unsafe green)** |
 
 ---
 

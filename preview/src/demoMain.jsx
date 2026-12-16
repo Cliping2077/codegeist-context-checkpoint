@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from '../../static/issue-panel/src/App.jsx';
 import ProjectApp from '../../static/project-radar/src/ProjectApp.jsx';
+import ConfluenceApp from '../../static/confluence-byline/src/ConfluenceApp.jsx';
 
 function simpleHex(str) {
   let h1 = 0xdeadbeef ^ str.length;
@@ -471,6 +472,48 @@ function DemoShell() {
           };
         }
 
+        if (method === 'getPageImpact') {
+          const activeSlotNames = Object.keys(w.slots);
+          const items = activeSlotNames.map((s) => {
+            const rep = buildReportForSlot(s);
+            const base = w.slots[s];
+            const driftedSections =
+              base.confVersion !== w.confVersion ? ['Webhook Retry Policy'] : [];
+            return {
+              anchorId: '10001',
+              issueKey: 'CHK-1',
+              summary: w.summary,
+              statusName: 'In Progress',
+              slot: s,
+              status: rep.status,
+              capturedAt: base.capturedAt,
+              capturedVersionNumber: base.confVersion,
+              liveVersionNumber: w.confVersion,
+              pageTitle: 'Invoice Export Architecture PRD',
+              driftedSections,
+              workflowGateBlocked: rep.status !== 'UNCHANGED',
+              receiptId: rep.merkle?.receiptId,
+              reasonCodes: rep.reasonCodes,
+            };
+          });
+          const freshCount = items.filter((i) => i.status === 'UNCHANGED').length;
+          const driftedCount = items.filter((i) => i.status === 'REVIEW_REQUIRED').length;
+          const cannotVerifyCount = items.filter((i) => i.status === 'CANNOT_VERIFY').length;
+          return {
+            ok: true,
+            checkedAt: new Date().toISOString(),
+            pageId: '4227350',
+            summary: {
+              activeLocksCount: items.length,
+              freshCount,
+              driftedCount,
+              cannotVerifyCount,
+              workflowGatesBlockedCount: items.filter((i) => i.workflowGateBlocked).length,
+            },
+            items,
+          };
+        }
+
         return { ok: false };
       },
     }),
@@ -487,7 +530,7 @@ function DemoShell() {
       <div className="cp-confirm-box">
         <div className="cp-row-top">
           <strong>
-            SYNTHETIC LOCAL INTERACTIVE WORKBENCH (v2.0 Full-Stack Preview — Not a Live Forge Site)
+            INTERACTIVE 7-MODULE WORKBENCH (v5.0 Flagship UI — Jira Cockpit + Project Radar + Confluence Spec Lock)
           </strong>
           <div className="cp-actions">
             <button
@@ -495,14 +538,21 @@ function DemoShell() {
               className={surface === 'issue' ? 'cp-btn cp-btn-primary' : 'cp-btn'}
               onClick={() => setSurface('issue')}
             >
-              1. Jira Issue Panel Cockpit
+              1. Jira Issue Cockpit
             </button>
             <button
               type="button"
               className={surface === 'radar' ? 'cp-btn cp-btn-primary' : 'cp-btn'}
               onClick={() => setSurface('radar')}
             >
-              2. Jira Project Drift Radar
+              2. Project Drift Radar
+            </button>
+            <button
+              type="button"
+              className={surface === 'confluence' ? 'cp-btn cp-btn-primary' : 'cp-btn'}
+              onClick={() => setSurface('confluence')}
+            >
+              3. Confluence Spec Lock Byline
             </button>
             <button type="button" className="cp-btn" onClick={toggleTheme}>
               {darkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
@@ -574,8 +624,10 @@ function DemoShell() {
       <div className="cp-section">
         {surface === 'issue' ? (
           <App key={`issue-${panelKey}`} bridge={mockBridge} />
-        ) : (
+        ) : surface === 'radar' ? (
           <ProjectApp key={`radar-${panelKey}`} bridge={mockBridge} />
+        ) : (
+          <ConfluenceApp key={`conf-${panelKey}`} bridge={mockBridge} />
         )}
       </div>
 

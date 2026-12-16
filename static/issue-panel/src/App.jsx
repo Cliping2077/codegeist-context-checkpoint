@@ -72,7 +72,133 @@ async function copyTextSafe(text) {
   return false;
 }
 
-function ConnectedTopologySvg({ report, issueKey }) {
+function IntegrityRing({ status, driftCount = 0 }) {
+  const ringMeta =
+    status === 'UNCHANGED'
+      ? { arcCls: 'cp-ring-arc-same', dash: '132 132', label: '100%' }
+      : status === 'REVIEW_REQUIRED'
+      ? {
+          arcCls: 'cp-ring-arc-changed',
+          dash: '86 132',
+          label: driftCount > 0 ? `Δ${driftCount}` : 'DRIFT',
+        }
+      : status === 'CANNOT_VERIFY'
+      ? { arcCls: 'cp-ring-arc-unknown', dash: '44 132', label: 'HOLD' }
+      : { arcCls: 'cp-ring-arc-none', dash: '18 132', label: 'NEW' };
+
+  return (
+    <div className="cp-ring-wrap" aria-hidden="true">
+      <svg className="cp-ring-svg" viewBox="0 0 56 56">
+        <circle className="cp-ring-track" cx="28" cy="28" r="21" />
+        <circle
+          className={ringMeta.arcCls}
+          cx="28"
+          cy="28"
+          r="21"
+          strokeDasharray={ringMeta.dash}
+          transform="rotate(-90 28 28)"
+        />
+        <text className="cp-ring-label" x="28" y="28">
+          {ringMeta.label}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+function MerkleTreeDiagram({ report }) {
+  const anchor = report?.liveView?.anchor;
+  const deps = report?.liveView?.dependencies || [];
+  const conf = report?.liveView?.confluencePages || [];
+  const merkle = report?.merkle;
+  if (!merkle) return null;
+
+  const leaves = [
+    {
+      label: `Anchor: ${anchor?.key || 'Issue'}`,
+      sub: anchor?.descriptionChanged || anchor?.summaryChanged ? 'Mutated' : 'Verified',
+      drifted: Boolean(anchor?.descriptionChanged || anchor?.summaryChanged),
+    },
+    ...deps.slice(0, 2).map((d) => ({
+      label: `Blocker: ${d.key || `#${d.id}`}`,
+      sub: d.changedFields?.length ? d.changedFields.join(',') : d.statusName,
+      drifted: Boolean(d.isNewSinceCheckpoint || d.changedFields?.length),
+    })),
+    ...conf.slice(0, 1).map((p) => ({
+      label: `Spec: v${p.versionNumber}`,
+      sub: truncateText(p.title, 16),
+      drifted: Boolean(p.isNewSinceCheckpoint || p.changedBadges?.length),
+    })),
+  ].slice(0, 4);
+
+  const rootCls =
+    report.status === 'UNCHANGED'
+      ? 'cp-svg-node-same'
+      : report.status === 'REVIEW_REQUIRED'
+      ? 'cp-svg-node-changed'
+      : report.status === 'CANNOT_VERIFY'
+      ? 'cp-svg-node-unknown'
+      : 'cp-svg-node-none';
+
+  return (
+    <svg
+      className="cp-merkle-svg"
+      viewBox="0 0 640 165"
+      role="img"
+      aria-label="Binary SHA-256 Merkle tree commitment diagram"
+    >
+      {leaves.map((lf, idx) => {
+        const spacing = 152;
+        const startX = 320 - ((leaves.length - 1) * spacing) / 2 - 68;
+        const x = startX + idx * spacing;
+        const y = 104;
+        const edgeCls = lf.drifted
+          ? 'cp-svg-bezier-changed'
+          : report.status === 'UNCHANGED'
+          ? 'cp-svg-bezier-same'
+          : 'cp-svg-bezier';
+        return (
+          <g key={`mk-${idx}`}>
+            <path
+              d={`M ${x + 68} ${y} C ${x + 68} 76, 320 82, 320 56`}
+              className={edgeCls}
+            />
+            <rect
+              x={x}
+              y={y}
+              width="136"
+              height="44"
+              rx="6"
+              className={
+                lf.drifted
+                  ? 'cp-svg-node-changed'
+                  : report.status === 'UNCHANGED'
+                  ? 'cp-svg-node-same'
+                  : 'cp-svg-node-none'
+              }
+            />
+            <text x={x + 10} y={y + 18} className="cp-svg-title">
+              {truncateText(lf.label, 19)}
+            </text>
+            <text x={x + 10} y={y + 34} className="cp-svg-sub">
+              {truncateText(lf.sub, 20)}
+            </text>
+          </g>
+        );
+      })}
+      <rect x="200" y="12" width="240" height="44" rx="8" className={rootCls} />
+      <text x="214" y="30" className="cp-svg-title">
+        {`Merkle Root · ${merkle.receiptId || 'Pending'}`}
+      </text>
+      <text x="214" y="46" className="cp-svg-sub">
+        {`${merkle.currentRoot ? `${merkle.currentRoot.slice(0, 18)}…` : '—'} (${merkle.leafCount || leaves.length} leaves)`}
+      </text>
+    </svg>
+  );
+}
+
+function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence }) {
+  const [selectedNodeId, setSelectedNodeId] = useState(null);
   const anchor = report?.liveView?.anchor;
   const parent = report?.liveView?.parent || null;
   const subtasks = report?.liveView?.subtasks || [];
@@ -90,6 +216,12 @@ function ConnectedTopologySvg({ report, issueKey }) {
             id: `parent-${parent.id}`,
             title: `Parent: ${parent.key || `#${parent.id}`}`,
             sub: `${parent.statusName} · ${truncateText(parent.summary, 14)}`,
+            fullTitle: parent.summary,
+            jiraKey: parent.key,
+            detail:
+              parent.changedFields?.length > 0
+                ? `Changed: ${parent.changedFields.join(', ')}`
+                : `Status: ${parent.statusName}`,
             drifted:
               anchor.parentLinkChanged ||
               parent.isNewSinceCheckpoint ||
@@ -105,6 +237,12 @@ function ConnectedTopologySvg({ report, issueKey }) {
         pg.capturedVersionNumber && pg.capturedVersionNumber !== pg.versionNumber
           ? `Confluence v${pg.capturedVersionNumber} → v${pg.versionNumber}`
           : `Confluence v${pg.versionNumber} (${pg.adfSectionCount || 0} sec)`,
+      fullTitle: pg.title,
+      webui: pg.webui,
+      detail:
+        pg.changedBadges?.length > 0
+          ? pg.changedBadges.join(' · ')
+          : `Confluence Page #${pg.id} · Version ${pg.versionNumber}`,
       drifted: pg.isNewSinceCheckpoint || pg.changedBadges?.length > 0,
     })),
   ];
@@ -119,46 +257,103 @@ function ConnectedTopologySvg({ report, issueKey }) {
       ? 'cp-svg-node-changed'
       : anchorStatusMeta.svgNodeClass;
 
-  const centerX = 245;
-  const centerY = 132;
-  const boxW = 150;
-  const boxH = 50;
+  const centerX = 240;
+  const centerY = 128;
+  const boxW = 160;
+  const boxH = 54;
+
+  const nodeCatalog = new Map();
+  nodeCatalog.set('anchor', {
+    kind: 'Anchor Work Item',
+    label: issueKey || anchor.key || `#${anchor.id}`,
+    fullTitle: anchor.summary,
+    detail: `Status: ${anchor.statusName || 'Active'} · ${anchor.adfSections?.length ?? 0} ADF sections · SHA-256 ${anchor.currentDescriptionFingerprint || '—'}`,
+    drifted: anchorDrifted,
+    jiraKey: issueKey || anchor.key,
+  });
+  for (const tn of topNodes) {
+    nodeCatalog.set(tn.id, {
+      kind: tn.kind === 'conf' ? 'Confluence Specification' : 'Parent Work Item',
+      label: tn.title,
+      fullTitle: tn.fullTitle,
+      detail: tn.detail,
+      drifted: tn.drifted,
+      jiraKey: tn.jiraKey,
+      webui: tn.webui,
+    });
+  }
+  for (const dep of [...inbound, ...outbound]) {
+    const drifted = dep.isNewSinceCheckpoint || dep.changedFields?.length > 0;
+    nodeCatalog.set(`dep-${dep.id}`, {
+      kind: `Direct Dependency (${dep.direction})`,
+      label: dep.key || `#${dep.id}`,
+      fullTitle: dep.summary,
+      detail: drifted
+        ? `Drift detected: ${dep.isNewSinceCheckpoint ? 'newly added link' : dep.changedFields.join(', ')}`
+        : `Status: ${dep.statusName} · Verified match`,
+      drifted,
+      jiraKey: dep.key,
+    });
+  }
+  for (const st of bottomSubs) {
+    const drifted = st.isNewSinceCheckpoint || st.changedFields?.length > 0;
+    nodeCatalog.set(`sub-${st.id}`, {
+      kind: 'Direct Subtask',
+      label: st.key || `#${st.id}`,
+      fullTitle: st.summary,
+      detail: drifted
+        ? `Drift detected: ${st.isNewSinceCheckpoint ? 'new subtask' : st.changedFields.join(', ')}`
+        : `Status: ${st.statusName}`,
+      drifted,
+      jiraKey: st.key,
+    });
+  }
+
+  const inspected = selectedNodeId ? nodeCatalog.get(selectedNodeId) : nodeCatalog.get('anchor');
+  const edgeClassFor = (drifted) =>
+    drifted
+      ? 'cp-svg-bezier-changed'
+      : report.status === 'UNCHANGED'
+      ? 'cp-svg-bezier-same'
+      : 'cp-svg-bezier';
 
   return (
     <div className="cp-topology-wrap">
       <svg
         className="cp-topology-svg"
-        viewBox="0 0 640 310"
+        viewBox="0 0 640 314"
         role="img"
-        aria-label="Connected Jira hierarchy, blockers, and Confluence specification topology"
+        aria-label="Interactive connected Jira hierarchy, blockers, and Confluence specification topology"
       >
         {/* Top Tier: Parent Epic/Story + Linked Confluence Specs */}
         {topNodes.map((tn, idx) => {
-          const spacing = 156;
-          const startX = 320 - ((topNodes.length - 1) * spacing) / 2 - 73;
+          const spacing = 160;
+          const startX = 320 - ((topNodes.length - 1) * spacing) / 2 - 75;
           const x = startX + idx * spacing;
           const y = 14;
+          const isSel = selectedNodeId === tn.id;
           return (
-            <g key={tn.id}>
-              <line
-                x1={x + 73}
-                y1={y + 42}
-                x2={centerX + boxW / 2}
-                y2={centerY}
-                className={tn.drifted ? 'cp-svg-edge-changed' : 'cp-svg-edge'}
+            <g
+              key={tn.id}
+              className="cp-svg-clickable"
+              onClick={() => setSelectedNodeId(tn.id)}
+            >
+              <path
+                d={`M ${x + 75} ${y + 44} C ${x + 75} ${y + 82}, ${centerX + boxW / 2} ${centerY - 36}, ${centerX + boxW / 2} ${centerY}`}
+                className={edgeClassFor(tn.drifted)}
               />
               <rect
                 x={x}
                 y={y}
-                width="146"
-                height="42"
-                rx="4"
-                className={tn.drifted ? 'cp-svg-node-changed' : 'cp-svg-node-info'}
+                width="150"
+                height="44"
+                rx="7"
+                className={`${tn.drifted ? 'cp-svg-node-changed' : 'cp-svg-node-info'}${isSel ? ' cp-svg-node-selected' : ''}`}
               />
-              <text x={x + 8} y={y + 16} className="cp-svg-title">
+              <text x={x + 10} y={y + 17} className="cp-svg-title">
                 {tn.title}
               </text>
-              <text x={x + 8} y={y + 31} className="cp-svg-sub">
+              <text x={x + 10} y={y + 33} className="cp-svg-sub">
                 {tn.sub}
               </text>
             </g>
@@ -167,98 +362,107 @@ function ConnectedTopologySvg({ report, issueKey }) {
 
         {/* Left Tier: Upstream Blockers */}
         {inbound.map((dep, idx) => {
-          const stepY = Math.min(44, 175 / Math.max(1, inbound.length));
-          const startY = centerY + 25 - ((inbound.length - 1) * stepY) / 2 - 19;
-          const x = 14;
+          const stepY = Math.min(46, 178 / Math.max(1, inbound.length));
+          const startY = centerY + 27 - ((inbound.length - 1) * stepY) / 2 - 20;
+          const x = 12;
           const y = startY + idx * stepY;
           const drifted = dep.isNewSinceCheckpoint || dep.changedFields?.length > 0;
+          const nid = `dep-${dep.id}`;
+          const isSel = selectedNodeId === nid;
           return (
-            <g key={`in-${dep.id}`}>
-              <line
-                x1={x + 150}
-                y1={y + 19}
-                x2={centerX}
-                y2={centerY + boxH / 2}
-                className={drifted ? 'cp-svg-edge-changed' : 'cp-svg-edge'}
+            <g
+              key={`in-${dep.id}`}
+              className="cp-svg-clickable"
+              onClick={() => setSelectedNodeId(nid)}
+            >
+              <path
+                d={`M ${x + 154} ${y + 20} C ${x + 196} ${y + 20}, ${centerX - 40} ${centerY + boxH / 2}, ${centerX} ${centerY + boxH / 2}`}
+                className={edgeClassFor(drifted)}
               />
               <rect
                 x={x}
                 y={y}
-                width="150"
-                height="38"
-                rx="4"
-                className={
+                width="154"
+                height="40"
+                rx="7"
+                className={`${
                   drifted
                     ? 'cp-svg-node-changed'
                     : report.status === 'NO_CHECKPOINT'
                     ? 'cp-svg-node-none'
                     : 'cp-svg-node-same'
-                }
+                }${isSel ? ' cp-svg-node-selected' : ''}`}
               />
-              <text x={x + 8} y={y + 15} className="cp-svg-title">
+              <text x={x + 10} y={y + 16} className="cp-svg-title">
                 {`${dep.key || `#${dep.id}`} · ${truncateText(dep.statusName, 10)}`}
               </text>
-              <text x={x + 8} y={y + 29} className="cp-svg-sub">
+              <text x={x + 10} y={y + 31} className="cp-svg-sub">
                 {drifted
                   ? `Drift: ${dep.isNewSinceCheckpoint ? 'new link' : dep.changedFields.join(',')}`
-                  : truncateText(dep.summary, 22)}
+                  : truncateText(dep.summary, 21)}
               </text>
             </g>
           );
         })}
 
         {/* Center Anchor Node */}
-        <g>
+        <g
+          className="cp-svg-clickable"
+          onClick={() => setSelectedNodeId('anchor')}
+        >
           <rect
             x={centerX}
             y={centerY}
             width={boxW}
             height={boxH}
-            rx="5"
-            className={anchorNodeClass}
+            rx="9"
+            className={`${anchorNodeClass}${selectedNodeId === 'anchor' ? ' cp-svg-node-selected' : ''}`}
           />
-          <text x={centerX + 10} y={centerY + 20} className="cp-svg-title">
+          <text x={centerX + 12} y={centerY + 21} className="cp-svg-title">
             {`${issueKey || anchor.key || `#${anchor.id}`} (Anchor)`}
           </text>
-          <text x={centerX + 10} y={centerY + 36} className="cp-svg-sub">
+          <text x={centerX + 12} y={centerY + 38} className="cp-svg-sub">
             {`${STATUS_META[report.status]?.label || report.status} · ${anchor.adfSections?.length ?? 0} ADF sec`}
           </text>
         </g>
 
         {/* Bottom Tier: Direct Subtasks */}
         {bottomSubs.map((st, idx) => {
-          const spacing = 160;
-          const startX = 320 - ((bottomSubs.length - 1) * spacing) / 2 - 73;
+          const spacing = 162;
+          const startX = 320 - ((bottomSubs.length - 1) * spacing) / 2 - 75;
           const x = startX + idx * spacing;
           const y = 236;
           const drifted = st.isNewSinceCheckpoint || st.changedFields?.length > 0;
+          const nid = `sub-${st.id}`;
+          const isSel = selectedNodeId === nid;
           return (
-            <g key={`sub-${st.id}`}>
-              <line
-                x1={centerX + boxW / 2}
-                y1={centerY + boxH}
-                x2={x + 73}
-                y2={y}
-                className={drifted ? 'cp-svg-edge-changed' : 'cp-svg-edge'}
+            <g
+              key={`sub-${st.id}`}
+              className="cp-svg-clickable"
+              onClick={() => setSelectedNodeId(nid)}
+            >
+              <path
+                d={`M ${centerX + boxW / 2} ${centerY + boxH} C ${centerX + boxW / 2} ${centerY + boxH + 28}, ${x + 75} ${y - 26}, ${x + 75} ${y}`}
+                className={edgeClassFor(drifted)}
               />
               <rect
                 x={x}
                 y={y}
-                width="146"
-                height="38"
-                rx="4"
-                className={
+                width="150"
+                height="40"
+                rx="7"
+                className={`${
                   drifted
                     ? 'cp-svg-node-changed'
                     : report.status === 'NO_CHECKPOINT'
                     ? 'cp-svg-node-none'
                     : 'cp-svg-node-same'
-                }
+                }${isSel ? ' cp-svg-node-selected' : ''}`}
               />
-              <text x={x + 8} y={y + 15} className="cp-svg-title">
+              <text x={x + 10} y={y + 16} className="cp-svg-title">
                 {`Sub: ${st.key || `#${st.id}`} · ${truncateText(st.statusName, 8)}`}
               </text>
-              <text x={x + 8} y={y + 29} className="cp-svg-sub">
+              <text x={x + 10} y={y + 31} className="cp-svg-sub">
                 {drifted
                   ? `Drift: ${st.isNewSinceCheckpoint ? 'new subtask' : st.changedFields.join(',')}`
                   : truncateText(st.summary, 20)}
@@ -269,50 +473,87 @@ function ConnectedTopologySvg({ report, issueKey }) {
 
         {/* Right Tier: Downstream Blocked Items */}
         {outbound.map((dep, idx) => {
-          const stepY = Math.min(44, 175 / Math.max(1, outbound.length));
-          const startY = centerY + 25 - ((outbound.length - 1) * stepY) / 2 - 19;
-          const x = 476;
+          const stepY = Math.min(46, 178 / Math.max(1, outbound.length));
+          const startY = centerY + 27 - ((outbound.length - 1) * stepY) / 2 - 20;
+          const x = 474;
           const y = startY + idx * stepY;
           const drifted = dep.isNewSinceCheckpoint || dep.changedFields?.length > 0;
+          const nid = `dep-${dep.id}`;
+          const isSel = selectedNodeId === nid;
           return (
-            <g key={`out-${dep.id}`}>
-              <line
-                x1={centerX + boxW}
-                y1={centerY + boxH / 2}
-                x2={x}
-                y2={y + 19}
-                className={drifted ? 'cp-svg-edge-changed' : 'cp-svg-edge'}
+            <g
+              key={`out-${dep.id}`}
+              className="cp-svg-clickable"
+              onClick={() => setSelectedNodeId(nid)}
+            >
+              <path
+                d={`M ${centerX + boxW} ${centerY + boxH / 2} C ${centerX + boxW + 38} ${centerY + boxH / 2}, ${x - 38} ${y + 20}, ${x} ${y + 20}`}
+                className={edgeClassFor(drifted)}
               />
               <rect
                 x={x}
                 y={y}
-                width="150"
-                height="38"
-                rx="4"
-                className={
+                width="154"
+                height="40"
+                rx="7"
+                className={`${
                   drifted
                     ? 'cp-svg-node-changed'
                     : report.status === 'NO_CHECKPOINT'
                     ? 'cp-svg-node-none'
                     : 'cp-svg-node-same'
-                }
+                }${isSel ? ' cp-svg-node-selected' : ''}`}
               />
-              <text x={x + 8} y={y + 15} className="cp-svg-title">
+              <text x={x + 10} y={y + 16} className="cp-svg-title">
                 {`${dep.key || `#${dep.id}`} · ${truncateText(dep.statusName, 10)}`}
               </text>
-              <text x={x + 8} y={y + 29} className="cp-svg-sub">
+              <text x={x + 10} y={y + 31} className="cp-svg-sub">
                 {drifted
                   ? `Drift: ${dep.isNewSinceCheckpoint ? 'new link' : dep.changedFields.join(',')}`
-                  : truncateText(dep.summary, 22)}
+                  : truncateText(dep.summary, 21)}
               </text>
             </g>
           );
         })}
 
-        <text x="14" y="298" className="cp-svg-sub">
-          Top: Parent &amp; Confluence Specs · Left: Blockers (is blocked by) · Center/Bottom: Issue &amp; Subtasks · Right: Downstream (blocks)
+        <text x="14" y="302" className="cp-svg-sub">
+          Click any node to inspect live fingerprints &amp; open directly in Jira or Confluence
         </text>
       </svg>
+
+      {inspected && (
+        <div className="cp-inspector-card" role="region" aria-label="Selected topology node inspector">
+          <div className="cp-inspector-head">
+            <span className="cp-row-label">
+              <span className="cp-lozenge cp-lozenge-info">{inspected.kind}</span>
+              <span>{inspected.label}</span>
+              {inspected.drifted && (
+                <span className="cp-lozenge cp-lozenge-changed">Drifted</span>
+              )}
+            </span>
+            {inspected.jiraKey && onOpenIssue && (
+              <button
+                type="button"
+                className="cp-btn-link"
+                onClick={() => onOpenIssue(inspected.jiraKey)}
+              >
+                Open in Jira →
+              </button>
+            )}
+            {inspected.webui && onOpenConfluence && (
+              <button
+                type="button"
+                className="cp-btn-link"
+                onClick={() => onOpenConfluence(inspected.webui)}
+              >
+                Open in Confluence →
+              </button>
+            )}
+          </div>
+          <div className="cp-row-meta">{inspected.fullTitle}</div>
+          <div className="cp-hash">{inspected.detail}</div>
+        </div>
+      )}
     </div>
   );
 }
@@ -644,39 +885,49 @@ export default function App({
         report && (
           <>
             <section className={meta.bannerClass} role="status" aria-live="polite">
-              <div className="cp-banner-header">
-                <span className={meta.lozengeClass}>{meta.label}</span>
-                {report.reasonCodes?.length > 0 && (
-                  <span className="cp-hash">Reason: {report.reasonCodes.join(', ')}</span>
-                )}
-              </div>
-              <p className="cp-banner-text">{report.recommendation}</p>
-              <div className="cp-tag-list">
-                <span
-                  className={
-                    report.status === 'UNCHANGED'
-                      ? 'cp-lozenge cp-lozenge-same'
-                      : report.status === 'REVIEW_REQUIRED'
-                      ? 'cp-lozenge cp-lozenge-changed'
-                      : report.status === 'CANNOT_VERIFY'
-                      ? 'cp-lozenge cp-lozenge-unknown'
-                      : 'cp-lozenge cp-lozenge-none'
-                  }
-                >
-                  Jira Workflow Gate: {report.status === 'UNCHANGED' ? 'Pass' : 'Blocked'}
-                </span>
-                <span
-                  className={
-                    report.status === 'UNCHANGED'
-                      ? 'cp-lozenge cp-lozenge-same'
-                      : 'cp-lozenge cp-lozenge-none'
-                  }
-                >
-                  CI Merkle Gate: {report.status === 'UNCHANGED' ? 'Verified' : 'Hold'}
-                </span>
-                <span className="cp-lozenge cp-lozenge-info">
-                  Rovo Skill + MCP v2: Active
-                </span>
+              <div className="cp-verdict-layout">
+                <IntegrityRing status={report.status} driftCount={report.changes?.length || 0} />
+                <div className="cp-verdict-main">
+                  <div className="cp-banner-header">
+                    <span className={meta.lozengeClass}>{meta.label}</span>
+                    {report.reasonCodes?.length > 0 && (
+                      <span className="cp-hash">Reason: {report.reasonCodes.join(', ')}</span>
+                    )}
+                  </div>
+                  <p className="cp-banner-text">{report.recommendation}</p>
+                  <div className="cp-tag-list">
+                    <span
+                      className={
+                        report.status === 'UNCHANGED'
+                          ? 'cp-lozenge cp-lozenge-same'
+                          : report.status === 'REVIEW_REQUIRED'
+                          ? 'cp-lozenge cp-lozenge-changed'
+                          : report.status === 'CANNOT_VERIFY'
+                          ? 'cp-lozenge cp-lozenge-unknown'
+                          : 'cp-lozenge cp-lozenge-none'
+                      }
+                    >
+                      Jira Workflow Gate: {report.status === 'UNCHANGED' ? 'Pass' : 'Blocked'}
+                    </span>
+                    <span
+                      className={
+                        report.status === 'UNCHANGED'
+                          ? 'cp-lozenge cp-lozenge-same'
+                          : 'cp-lozenge cp-lozenge-none'
+                      }
+                    >
+                      CI Merkle Gate: {report.status === 'UNCHANGED' ? 'Verified' : 'Hold'}
+                    </span>
+                    <span className="cp-lozenge cp-lozenge-info">
+                      Rovo Skill + MCP v2: Active
+                    </span>
+                    {liveConf.length > 0 && (
+                      <span className="cp-lozenge cp-lozenge-info">
+                        Confluence Lock: {liveConf.length} Spec(s)
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -783,6 +1034,30 @@ export default function App({
                   {liveAnchor.capturedDescriptionFingerprint && (
                     <div className="cp-hash">
                       SHA-256: {liveAnchor.capturedDescriptionFingerprint} → {liveAnchor.currentDescriptionFingerprint}
+                    </div>
+                  )}
+
+                  {Array.isArray(liveAnchor.adfSections) && liveAnchor.adfSections.length > 0 && (
+                    <div className="cp-heatmap-grid" aria-label="ADF structural section status heatmap">
+                      {liveAnchor.adfSections.map((sec, sIdx) => {
+                        const heading = sec.headingText || sec.heading || `Section ${sIdx + 1}`;
+                        const secDrifted = Boolean(
+                          report.structuralDiff?.sectionDiffs?.some(
+                            (sd) => sd.liveHeading === heading || sd.ordinal === sIdx
+                          )
+                        );
+                        const chipCls = secDrifted
+                          ? 'cp-sec-chip cp-sec-chip-changed'
+                          : report.status === 'UNCHANGED' ||
+                            (report.status === 'REVIEW_REQUIRED' && !secDrifted)
+                          ? 'cp-sec-chip cp-sec-chip-same'
+                          : 'cp-sec-chip';
+                        return (
+                          <span className={chipCls} key={`sec-${sIdx}`}>
+                            {secDrifted ? '▲' : '●'} {heading}
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -1094,6 +1369,8 @@ export default function App({
                   <ConnectedTopologySvg
                     report={report}
                     issueKey={issueKey || report.scope?.anchorKey}
+                    onOpenIssue={handleOpenIssue}
+                    onOpenConfluence={handleOpenConfluence}
                   />
                 ) : (
                   <div className="cp-row">
@@ -1116,6 +1393,7 @@ export default function App({
 
                 {report.merkle && (
                   <div className="cp-row">
+                    <MerkleTreeDiagram report={report} />
                     <div className="cp-hash">
                       Baseline Merkle Root: {report.merkle.baselineRoot || '(No baseline captured yet)'}
                     </div>

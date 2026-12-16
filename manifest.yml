@@ -25,6 +25,18 @@ modules:
         - company-managed
         - team-managed
 
+  confluence:contentBylineItem:
+    - key: context-checkpoint-confluence-byline
+      title: Context Checkpoint
+      tooltip: Inspect active Jira coding-agent baselines locked to this Confluence specification
+      icon: resource:confluence-byline-ui;icon.svg
+      resource: confluence-byline-ui
+      viewportSize: large
+      resolver:
+        function: confluence-resolver
+      dynamicProperties:
+        function: conf-byline-props-fn
+
   rovo:mcp:
     - key: context-checkpoint-mcp
       name: Context Checkpoint MCP
@@ -154,6 +166,10 @@ modules:
       handler: index.projectHandler
     - key: workflow-validator-fn
       handler: index.workflowValidatorHandler
+    - key: confluence-resolver
+      handler: index.confluenceHandler
+    - key: conf-byline-props-fn
+      handler: index.confluenceBylinePropsHandler
     - key: mcp-capture-fn
       handler: index.mcpCaptureHandler
     - key: mcp-check-fn
@@ -168,6 +184,8 @@ resources:
     path: static/issue-panel/build
   - key: project-radar-ui
     path: static/project-radar/build
+  - key: confluence-byline-ui
+    path: static/confluence-byline/build
 
 permissions:
   scopes:

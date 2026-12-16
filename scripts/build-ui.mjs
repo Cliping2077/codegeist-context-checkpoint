@@ -49,7 +49,27 @@ await copyFile(
 await copyFile(sharedCss, path.join(radarOut, 'styles.css'));
 await copyFile(sharedIcon, path.join(radarOut, 'icon.svg'));
 
-// 3. Build Local Interactive Preview Workbench (`preview/demo-bundle.js`)
+// 3. Build Confluence Spec Lock Radar Byline (`static/confluence-byline/build`)
+const confOut = path.join(rootDir, 'static', 'confluence-byline', 'build');
+await mkdir(confOut, { recursive: true });
+await esbuild.build({
+  entryPoints: [path.join(rootDir, 'static', 'confluence-byline', 'src', 'main.jsx')],
+  bundle: true,
+  minify: true,
+  sourcemap: false,
+  target: ['es2020'],
+  format: 'iife',
+  outfile: path.join(confOut, 'app.js'),
+  define: { 'process.env.NODE_ENV': '"production"' },
+});
+await copyFile(
+  path.join(rootDir, 'static', 'confluence-byline', 'public', 'index.html'),
+  path.join(confOut, 'index.html')
+);
+await copyFile(sharedCss, path.join(confOut, 'styles.css'));
+await copyFile(sharedIcon, path.join(confOut, 'icon.svg'));
+
+// 4. Build Local Interactive Preview Workbench (`preview/demo-bundle.js`)
 await esbuild.build({
   entryPoints: [path.join(rootDir, 'preview', 'src', 'demoMain.jsx')],
   bundle: true,
@@ -61,4 +81,6 @@ await esbuild.build({
   define: { 'process.env.NODE_ENV': '"production"' },
 });
 
-console.log('Built Custom UI bundles -> static/issue-panel/build/, static/project-radar/build/, & preview/demo-bundle.js');
+console.log(
+  'Built all 3 Forge Custom UI bundles -> issue-panel/build, project-radar/build, confluence-byline/build, & preview/demo-bundle.js'
+);

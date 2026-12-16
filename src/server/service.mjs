@@ -1129,5 +1129,184 @@ export function createCheckpointService({
         verifiedSlots,
       };
     },
+
+    async inspectConfluenceImpact({
+      principal,
+      pageId,
+      fastBylineOnly = false,
+    }) {
+      const checkedAt = nowIso();
+      let cleanPrincipal;
+      try {
+        cleanPrincipal = ensurePrincipal(principal);
+      } catch {
+        return {
+          ok: false,
+          errorCode: REASON_CODES.UNTRUSTED_CONTEXT,
+          checkedAt,
+          pageId: null,
+          summary: {
+            activeLocksCount: 0,
+            freshCount: 0,
+            driftedCount: 0,
+            cannotVerifyCount: 0,
+            workflowGatesBlockedCount: 0,
+          },
+          bylineTitle: 'Context Checkpoint',
+          bylineTooltip: 'Unable to verify caller identity.',
+          items: [],
+        };
+      }
+
+      const cleanPageId = String(pageId || '').trim();
+      if (!isValidIssueId(cleanPageId)) {
+        return {
+          ok: false,
+          errorCode: REASON_CODES.INCOMPLETE_CONTEXT,
+          checkedAt,
+          pageId: null,
+          summary: {
+            activeLocksCount: 0,
+            freshCount: 0,
+            driftedCount: 0,
+            cannotVerifyCount: 0,
+            workflowGatesBlockedCount: 0,
+          },
+          bylineTitle: 'Context Checkpoint',
+          bylineTooltip: 'No Confluence page context available.',
+          items: [],
+        };
+      }
+
+      const indexed = await store.listConfluenceImpactItems({
+        ...cleanPrincipal,
+        pageId: cleanPageId,
+      });
+
+      if (indexed.length === 0) {
+        return {
+          ok: true,
+          checkedAt,
+          pageId: cleanPageId,
+          summary: {
+            activeLocksCount: 0,
+            freshCount: 0,
+            driftedCount: 0,
+            cannotVerifyCount: 0,
+            workflowGatesBlockedCount: 0,
+          },
+          bylineTitle: 'Context Checkpoint · 0 Locks',
+          bylineTooltip:
+            'No active Jira coding-agent checkpoints are currently locked to this Confluence specification.',
+          items: [],
+        };
+      }
+
+      if (fastBylineOnly) {
+        const count = indexed.length;
+        return {
+          ok: true,
+          checkedAt,
+          pageId: cleanPageId,
+          summary: {
+            activeLocksCount: count,
+            freshCount: 0,
+            driftedCount: 0,
+            cannotVerifyCount: 0,
+            workflowGatesBlockedCount: 0,
+          },
+          bylineTitle: `Context Checkpoint · ${count} Agent Lock${count > 1 ? 's' : ''}`,
+          bylineTooltip: `${count} active Jira baseline(s) depend on this Confluence page. Click to inspect live spec drift and blocked transitions.`,
+          items: [],
+        };
+      }
+
+      const evaluated = await mapWithConcurrency(indexed, 3, async (entry) => {
+        const report = await this.checkContext({
+          principal: cleanPrincipal,
+          trustedAnchorId: entry.anchorId,
+          issueIdOrKey: entry.anchorId,
+          slot: entry.slot,
+          includeLivePreviews: true,
+          actorSource: 'CONFLUENCE_BYLINE',
+          recordAudit: false,
+        });
+
+        const accessible =
+          !report.reasonCodes.includes(REASON_CODES.ANCHOR_UNAVAILABLE) &&
+          !report.reasonCodes.includes(REASON_CODES.UNTRUSTED_CONTEXT);
+
+        const matchedConfPage = accessible
+          ? (report.liveView?.confluencePages || []).find((p) => String(p.id) === cleanPageId) ||
+            null
+          : null;
+        const pageDiff = accessible ? report.confluenceDiffs?.[cleanPageId] || null : null;
+        const driftedSections =
+          pageDiff?.sectionDiffs
+            ?.map((sd) =>
+              sd.liveHeading ? sd.liveHeading : `${sd.removedCount} section(s) removed`
+            )
+            .slice(0, 4) || [];
+
+        return {
+          anchorId: accessible ? entry.anchorId : null,
+          issueKey: accessible ? report.scope?.anchorKey || null : null,
+          summary: accessible
+            ? report.liveView?.anchor?.summary || '(Summary unavailable)'
+            : '(Restricted Jira work item)',
+          statusName: accessible ? report.liveView?.anchor?.statusName || null : null,
+          slot: entry.slot,
+          status: report.status,
+          capturedAt: accessible ? report.checkpointAt || entry.capturedAt : null,
+          capturedVersionNumber: entry.capturedVersionNumber ?? null,
+          liveVersionNumber: matchedConfPage?.versionNumber ?? null,
+          pageTitle: matchedConfPage?.title || null,
+          driftedSections,
+          otherDriftCount: accessible
+            ? report.changes.filter((c) => !(c.kind === 'confluence' && c.sourceId === cleanPageId))
+                .length
+            : 0,
+          workflowGateBlocked: report.status !== STATES.SAME,
+          receiptId: accessible ? report.merkle?.receiptId || null : null,
+          reasonCodes: report.reasonCodes,
+        };
+      });
+
+      const activeItems = evaluated.filter((it) => it.status !== STATES.NONE);
+      const freshCount = activeItems.filter((i) => i.status === STATES.SAME).length;
+      const driftedCount = activeItems.filter((i) => i.status === STATES.CHANGED).length;
+      const cannotVerifyCount = activeItems.filter((i) => i.status === STATES.UNKNOWN).length;
+      const workflowGatesBlockedCount = activeItems.filter((i) => i.workflowGateBlocked).length;
+      const count = activeItems.length;
+
+      let bylineTitle = `Context Checkpoint · ${count} Agent Lock${count === 1 ? '' : 's'}`;
+      let bylineTooltip = `${count} active Jira baseline(s) are verified against this Confluence page.`;
+      if (count === 0) {
+        bylineTitle = 'Context Checkpoint · 0 Locks';
+        bylineTooltip = 'No active Jira baselines are currently locked to this Confluence page.';
+      } else if (driftedCount > 0) {
+        bylineTitle = `Context Checkpoint · ${count} Lock${count === 1 ? '' : 's'} (${driftedCount} Drift!)`;
+        bylineTooltip = `${driftedCount} locked Jira coding-agent baseline(s) drifted from this Confluence spec — transitions are blocked until reviewed.`;
+      } else if (cannotVerifyCount > 0) {
+        bylineTitle = `Context Checkpoint · ${count} Lock${count === 1 ? '' : 's'} (Verify)`;
+        bylineTooltip = `${cannotVerifyCount} linked baseline(s) failed closed under current permissions.`;
+      }
+
+      return {
+        ok: true,
+        checkedAt,
+        pageId: cleanPageId,
+        summary: {
+          activeLocksCount: count,
+          freshCount,
+          driftedCount,
+          cannotVerifyCount,
+          workflowGatesBlockedCount,
+        },
+        bylineTitle,
+        bylineTooltip,
+        items: activeItems,
+      };
+    },
   };
 }
