@@ -4,7 +4,7 @@
 import ResolverPkg from '@forge/resolver';
 import { createCheckpointService, isValidIssueKeyOrId } from './service.mjs';
 import { REASON_CODES } from '../core/checkpoint.mjs';
-import { isValidProjectKey } from './checkpointStore.mjs';
+import { isValidProjectKey, canonicalizeInstallScope } from './checkpointStore.mjs';
 
 const ResolverClass =
   typeof ResolverPkg === 'function' ? ResolverPkg : ResolverPkg?.default;
@@ -16,10 +16,11 @@ export function extractTrustedProjectContext(req) {
   }
 
   const accountId = typeof ctx.accountId === 'string' ? ctx.accountId.trim() : '';
-  const installScope =
+  const rawScope =
     (typeof ctx.cloudId === 'string' && ctx.cloudId.trim()) ||
     (typeof ctx.installContext === 'string' && ctx.installContext.trim()) ||
     '';
+  const installScope = canonicalizeInstallScope(rawScope);
   const projectKey =
     typeof ctx.extension?.project?.key === 'string' ? ctx.extension.project.key.trim() : '';
 

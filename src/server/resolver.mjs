@@ -1,6 +1,7 @@
 // Forge Custom UI Resolver entry point for jira:issuePanel (v2.0 Multi-Slot + Audit + Receipts).
 import ResolverPkg from '@forge/resolver';
 import { createCheckpointService } from './service.mjs';
+import { canonicalizeInstallScope } from './checkpointStore.mjs';
 import { STATES, REASON_CODES, RECOMMENDATIONS } from '../core/checkpoint.mjs';
 
 const ResolverClass =
@@ -13,10 +14,11 @@ export function extractTrustedPanelContext(req) {
   }
 
   const accountId = typeof ctx.accountId === 'string' ? ctx.accountId.trim() : '';
-  const installScope =
+  const rawScope =
     (typeof ctx.cloudId === 'string' && ctx.cloudId.trim()) ||
     (typeof ctx.installContext === 'string' && ctx.installContext.trim()) ||
     '';
+  const installScope = canonicalizeInstallScope(rawScope);
   const issue = ctx.extension?.issue;
   const issueId = issue?.id !== undefined && issue?.id !== null ? String(issue.id).trim() : '';
   const issueKey = typeof issue?.key === 'string' ? issue.key.trim() : null;

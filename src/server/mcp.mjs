@@ -8,7 +8,7 @@
 // - Principal (`accountId`, `installScope`) extracted strictly from platform `context` (2nd arg), NEVER `payload`.
 // - Zero raw confidential descriptions or snapshot bodies returned.
 import { createCheckpointService, isValidIssueKeyOrId } from './service.mjs';
-import { isValidProjectKey } from './checkpointStore.mjs';
+import { isValidProjectKey, canonicalizeInstallScope } from './checkpointStore.mjs';
 import { STATES, REASON_CODES, RECOMMENDATIONS } from '../core/checkpoint.mjs';
 
 export function extractTrustedMcpPrincipal(payload, context) {
@@ -18,10 +18,11 @@ export function extractTrustedMcpPrincipal(payload, context) {
     (typeof context?.accountId === 'string' && context.accountId.trim()) ||
     '';
 
-  const installScope =
+  const rawScope =
     (typeof context?.cloudId === 'string' && context.cloudId.trim()) ||
     (typeof context?.installContext === 'string' && context.installContext.trim()) ||
     '';
+  const installScope = canonicalizeInstallScope(rawScope);
 
   if (!accountId || !installScope) {
     return { ok: false };

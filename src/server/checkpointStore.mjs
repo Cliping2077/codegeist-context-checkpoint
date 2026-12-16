@@ -47,31 +47,49 @@ export function isValidProjectKey(projectKey) {
   return typeof projectKey === 'string' && /^[A-Z][A-Z0-9_]{0,19}$/i.test(projectKey.trim());
 }
 
+const SITE_UUID_SUFFIX =
+  /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+// Canonicalize Forge install scopes across all 7 modules (`jira:issuePanel`, `jira:projectPage`,
+// `jira:workflowValidator`, `confluence:contentBylineItem`, `rovo:mcp`, `rovo:agent`) so that
+// `ari:cloud:jira::site/<uuid>`, `ari:cloud:confluence::site/<uuid>`, and raw `<uuid>` all map
+// deterministically to the same site-scoped cryptographic KVS partition.
+export function canonicalizeInstallScope(installScope) {
+  if (typeof installScope !== 'string') return '';
+  const trimmed = installScope.trim();
+  if (!trimmed) return '';
+  const match = SITE_UUID_SUFFIX.exec(trimmed);
+  return match ? match[1].toLowerCase() : trimmed;
+}
+
 export function computeOwnerHash(installScope, accountId) {
+  const scope = canonicalizeInstallScope(installScope);
   return createHash('sha256')
-    .update(`owner:v1|${installScope.trim()}|${accountId.trim()}`, 'utf8')
+    .update(`owner:v1|${scope}|${accountId.trim()}`, 'utf8')
     .digest('hex');
 }
 
 export function buildCheckpointKey({ installScope, accountId, anchorId, slot = 'default' }) {
   validateTrustedPrincipal({ installScope, accountId, anchorId });
+  const scope = canonicalizeInstallScope(installScope);
   const cleanSlot = normalizeSlotName(slot);
   if (cleanSlot === 'default') {
     const digest = createHash('sha256')
-      .update(`cpkey:v1|${installScope.trim()}|${accountId.trim()}|${anchorId}`, 'utf8')
+      .update(`cpkey:v1|${scope}|${accountId.trim()}|${anchorId}`, 'utf8')
       .digest('hex');
     return `cp:v1:${digest}`;
   }
   const digest = createHash('sha256')
-    .update(`cpkey:v2|${installScope.trim()}|${accountId.trim()}|${anchorId}|${cleanSlot}`, 'utf8')
+    .update(`cpkey:v2|${scope}|${accountId.trim()}|${anchorId}|${cleanSlot}`, 'utf8')
     .digest('hex');
   return `cp:v2:${digest}`;
 }
 
 export function buildSlotIndexKey({ installScope, accountId, anchorId }) {
   validateTrustedPrincipal({ installScope, accountId, anchorId });
+  const scope = canonicalizeInstallScope(installScope);
   const digest = createHash('sha256')
-    .update(`cpslots:v2|${installScope.trim()}|${accountId.trim()}|${anchorId}`, 'utf8')
+    .update(`cpslots:v2|${scope}|${accountId.trim()}|${anchorId}`, 'utf8')
     .digest('hex');
   return `cps:v2:${digest}`;
 }
@@ -86,9 +104,10 @@ export function buildProjectIndexKey({ installScope, accountId, projectKey }) {
   if (!isValidProjectKey(projectKey)) {
     throw new StoreSecurityError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid projectKey');
   }
+  const scope = canonicalizeInstallScope(installScope);
   const digest = createHash('sha256')
     .update(
-      `cpproj:v2|${installScope.trim()}|${accountId.trim()}|${projectKey.trim().toUpperCase()}`,
+      `cpproj:v2|${scope}|${accountId.trim()}|${projectKey.trim().toUpperCase()}`,
       'utf8'
     )
     .digest('hex');
@@ -105,9 +124,10 @@ export function buildConfluenceIndexKey({ installScope, accountId, pageId }) {
   if (!isValidIssueId(String(pageId || ''))) {
     throw new StoreSecurityError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid Confluence pageId');
   }
+  const scope = canonicalizeInstallScope(installScope);
   const digest = createHash('sha256')
     .update(
-      `cpconf:v2|${installScope.trim()}|${accountId.trim()}|${String(pageId).trim()}`,
+      `cpconf:v2|${scope}|${accountId.trim()}|${String(pageId).trim()}`,
       'utf8'
     )
     .digest('hex');

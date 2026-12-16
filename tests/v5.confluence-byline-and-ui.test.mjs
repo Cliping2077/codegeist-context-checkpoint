@@ -9,7 +9,15 @@ import { fileURLToPath } from 'node:url';
 import {
   createCheckpointStore,
   buildConfluenceIndexKey,
+  buildCheckpointKey,
+  buildProjectIndexKey,
+  computeOwnerHash,
+  canonicalizeInstallScope,
 } from '../src/server/checkpointStore.mjs';
+import { extractTrustedMcpPrincipal } from '../src/server/mcp.mjs';
+import { extractTrustedPanelContext } from '../src/server/resolver.mjs';
+import { extractTrustedProjectContext } from '../src/server/projectResolver.mjs';
+import { extractTrustedValidatorContext } from '../src/server/workflowValidator.mjs';
 import { createCheckpointService } from '../src/server/service.mjs';
 import {
   extractTrustedConfluenceContext,
@@ -236,6 +244,53 @@ test('v5.0 extractTrustedConfluenceContext normalizes Confluence site ARI UUID c
   assert.equal(res.ok, true);
   assert.equal(res.principal.installScope, '0d6e5aa0-5634-446c-9bb7-d368206a8d6c');
   assert.equal(res.pageId, '4227350');
+});
+
+test('v5.0.1 Cross-module installScope canonicalization guarantees identical KVS keys across Rovo/MCP, Jira Panel, Workflow Gate, Project Radar & Confluence Byline', () => {
+  const uuid = '0d6e5aa0-5634-446c-9bb7-d368206a8d6c';
+  const accountId = '712020:user-1';
+  const jiraAri = `ari:cloud:jira::site/${uuid}`;
+  const confAri = `ari:cloud:confluence::site/${uuid}`;
+
+  assert.equal(canonicalizeInstallScope(jiraAri), uuid);
+  assert.equal(canonicalizeInstallScope(confAri), uuid);
+  assert.equal(canonicalizeInstallScope(uuid.toUpperCase()), uuid);
+
+  // All 5 Forge modules must produce identical principal.installScope and identical KVS partition keys
+  const mcpP = extractTrustedMcpPrincipal({}, { principal: { accountId }, installContext: jiraAri });
+  const panelP = extractTrustedPanelContext({
+    context: { accountId, installContext: jiraAri, extension: { issue: { id: '10002', key: 'CHK-2' } } },
+  });
+  const radarP = extractTrustedProjectContext({
+    context: { accountId, cloudId: uuid, extension: { project: { key: 'CHK' } } },
+  });
+  const gateP = extractTrustedValidatorContext(
+    { issue: { id: '10002', key: 'CHK-2' } },
+    { accountId, installContext: jiraAri }
+  );
+  const confP = extractTrustedConfluenceContext(
+    { extension: { content: { id: '4227350' } } },
+    { principal: { accountId }, installContext: confAri }
+  );
+
+  for (const p of [mcpP, panelP, radarP, gateP, confP]) {
+    assert.equal(p.ok, true);
+    assert.equal(p.principal.installScope, uuid);
+  }
+
+  assert.equal(computeOwnerHash(jiraAri, accountId), computeOwnerHash(confAri, accountId));
+  assert.equal(
+    buildCheckpointKey({ installScope: jiraAri, accountId, anchorId: '10002', slot: 'default' }),
+    buildCheckpointKey({ installScope: uuid, accountId, anchorId: '10002', slot: 'default' })
+  );
+  assert.equal(
+    buildProjectIndexKey({ installScope: jiraAri, accountId, projectKey: 'CHK' }),
+    buildProjectIndexKey({ installScope: uuid, accountId, projectKey: 'CHK' })
+  );
+  assert.equal(
+    buildConfluenceIndexKey({ installScope: jiraAri, accountId, pageId: '4227350' }),
+    buildConfluenceIndexKey({ installScope: confAri, accountId, pageId: '4227350' })
+  );
 });
 
 test('v5.0 ConfluenceApp & upgraded Issue/Radar Flagship UIs pass strict CSP (zero inline style=) and XSS escaping', async () => {
