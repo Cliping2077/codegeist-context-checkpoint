@@ -559,6 +559,14 @@ function DemoShell() {
         triggerWorldMutation((w) => {
           w.dep2Readable = false;
         }),
+      mutateAllSilent: () => {
+        const w = worldRef.current;
+        w.acSection =
+          'UTF-8 CSV + Parquet output, columns: id, issued_at, tax_id, total_cents; max 50,000 rows.';
+        w.checklistDone = 2;
+        w.dep2Status = 'Open';
+        w.confVersion += 1;
+      },
       resetWorld: () => {
         worldRef.current = initialWorld();
         setPanelKey((k) => k + 1);

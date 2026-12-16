@@ -25,9 +25,10 @@ flowchart LR
     KVS[("Forge KVS (Owner-Hashed SHA-256 Fingerprints, Zero Plaintext)")]
   end
 
-  subgraph ForgeApp["Context Checkpoint v4.0 (Forge nodejs24.x — Zero External Egress)"]
+  subgraph ForgeApp["Context Checkpoint v5.0 (Forge nodejs24.x — Zero External Egress)"]
     Core["Deterministic Canonical JSON + Structural ADF Profiler + Binary Merkle Tree"]
-    Panel["jira:issuePanel — 4-Tab Cockpit & 5-Tier SVG Topology"]
+    Panel["jira:issuePanel — Flagship Cockpit, ADF Heatmap & Curved SVG Topology"]
+    Byline["confluence:contentBylineItem — Bidirectional Spec Lock Radar"]
     Radar["jira:projectPage — Context Drift Radar & JQL Batch Capture"]
     Gate["jira:workflowValidator — Context Checkpoint Drift Gate"]
     MCP["rovo:mcp — 4 Deterministic MCP Tools"]
@@ -44,6 +45,7 @@ flowchart LR
   C --> Core
   Core <--> KVS
   Core --> Panel
+  Core --> Byline
   Core --> Radar
   Core --> Gate
   Core --> MCP
@@ -81,7 +83,7 @@ Connect external coding agents directly to Context Checkpoint's `rovo:mcp` tools
 
 ## Verification & 36-Scenario Cross-Product Benchmark
 
-Run the complete build, official `@forge/manifest` lint, **57 automated unit/contract/red-team/workflow/skill/Confluence/UI tests**, and 36-scenario benchmark locally:
+Run the complete build, official `@forge/manifest` lint, **58 automated unit/contract/red-team/workflow/skill/Confluence/cross-module/UI tests**, and 36-scenario benchmark locally:
 
 ```bash
 npm install

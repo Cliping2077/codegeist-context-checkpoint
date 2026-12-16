@@ -1,6 +1,6 @@
 # Devpost Submission Copy — Grand-Prize Edition v5.0 (`docs/DEVPOST_SUBMISSION_READY.md`)
 
-> **READY FOR SUBMISSION**: 7-module Bidirectional Production App ARI, Live Atlassian Cloud E2E results (`one-atlas-xgel.atlassian.net` Jira + Confluence + Workflow Gate + Rovo), Open-Source `SKILL.md` MCP Pack, and Production Judge Installation Link are verified and filled in. Only replace `[INSERT PUBLIC YOUTUBE DEMO URL < 5:00]` after uploading `codegeist-2026-context-checkpoint-demo.mp4`!
+> **READY FOR SUBMISSION**: 7-module Bidirectional Production App ARI (`v5.0.1`), Live Atlassian Cloud E2E Grand Slam (`one-atlas-xgel.atlassian.net`: Rovo `Context Sentinel` capture -> live Confluence `#4227350` byline `1 Agent Lock` -> `1 Lock (1 Drift!)` -> live Jira `Context Checkpoint Drift Gate` physically rejecting `CHK-2` transition on Confluence drift!), Open-Source `SKILL.md` MCP Pack, and Production Judge Installation Link are verified and filled in. Only replace `[INSERT PUBLIC YOUTUBE DEMO URL < 3:00]` after uploading `codegeist-2026-context-checkpoint-demo.mp4` (`2m57s`, `1920x1080 30fps`)!
 
 ---
 
@@ -42,9 +42,13 @@ Mid-implementation, context mutates: a PM updates **Section 2 ("Acceptance Crite
 - **Fail-Closed `asUser()` Security**: Every Jira and Confluence call runs strictly via `api.asUser()` (enforced by automated static red-team tests—zero `asApp()` and zero offline user impersonation). KVS keys (`cp:v1:...`, `cp:v2:...`, `cps:v2:...`, `cpp:v2:...`) store zero plaintext summaries, descriptions, Confluence prose, or raw `accountId`s. Missing baseline links are probed under `asUser()` to distinguish genuine unlinks (`REVIEW_REQUIRED`) from `403`/`404` permission revocation (`CANNOT_VERIFY` with zero identifier leakage), guarded by pre/post anchor TOCTOU re-reads and a 30-day read-time TTL.
 
 ## Verification, Benchmark & Live Cloud E2E
-- **57 / 57 Automated Tests**: Unit, security ACL, cross-product AST, bidirectional Confluence reverse-impact index, workflow validator gate, `rovo:skill` compliance, SSR strict-CSP across all 3 Custom UI apps, `@forge/manifest` 7-module validation, offline CI Merkle tamper detection, and 5 static red-team security scanner tests.
+- **58 / 58 Automated Tests**: Unit, security ACL, cross-product AST, bidirectional Confluence reverse-impact index, cross-module site-UUID `installScope` canonicalization across all 7 Forge modules, workflow validator gate, `rovo:skill` compliance, SSR strict-CSP across all 3 Custom UI apps, `@forge/manifest` 7-module validation, offline CI Merkle tamper detection, and 5 static red-team security scanner tests.
 - **36-Scenario Frozen Synthetic Benchmark**: Context Checkpoint achieved **`36/36` exact 3-state match** (`100.0%` precision, `100.0%` recall, `12/12` fail-closed `CANNOT_VERIFY` safety), compared against `73.3%` precision / `45.8%` recall for an `issue.updated` timestamp baseline.
-- **Live Cloud E2E Verification (`one-atlas-xgel.atlassian.net`)**: Verified live across Jira (`CHK-1`, `CHK-2`, `CHK-3`), Confluence (`Invoice Export Architecture PRD`, `#4227350`), and Rovo Chat (`Context Sentinel`): captured `coding-agent` baseline (`CCP-V3-FA42243DCF55`), performed live edits to Jira *Acceptance Criteria*, reopened blocker `CHK-1`, and published `v2` of Confluence *Webhook Retry Policy*, confirming exact 3-way AST section pinpointing (`CCP-V3-7D9274C0477A`, `REVIEW_REQUIRED`) and offline CI Merkle proof verification with zero Forge Lambda errors.
+- **Live Cloud E2E Grand Slam (`one-atlas-xgel.atlassian.net`)**: Verified live across Jira (`CHK-1`, `CHK-2`, `CHK-3`), Confluence (`Invoice Export Architecture PRD`, `#4227350`), Jira Workflow Editor, Rovo Chat (`Context Sentinel`), and Rovo Studio (`Work items: ON`):
+  1. Captured `default` baseline via live Rovo `Context Sentinel` (`CCP-V3-72C3F957552E`, `UNCHANGED`).
+  2. Opened Confluence `#4227350` -> confirmed native `confluence:contentBylineItem` dynamically displayed **`Context Checkpoint · 1 Agent Lock`**.
+  3. Edited `#4227350` *Webhook Retry Policy* and published `v4` -> reloaded -> native Confluence byline flipped live to **`Context Checkpoint · 1 Lock (1 Drift!)`**.
+  4. Attached `Context Checkpoint Drift Gate` (`jira:workflowValidator`) to Jira Project `CHK` workflow and attempted to move `CHK-2` `To Do -> In Progress` -> **Jira Cloud physically blocked the transition** with: `Context Checkpoint Gate [CCP-V3-D2CF3E5A332C]: Unacknowledged context drift (REVIEW_REQUIRED) in slot "default" on CHK-2 (Confluence: Invoice Export Architecture PRD:version)` — with **zero Forge runtime errors** (`forge logs`).
 
 ## Testing Instructions for Judges
 1. **Production Installation Link (Jira + Optional Confluence)**:
@@ -55,4 +59,4 @@ Mid-implementation, context mutates: a PM updates **Section 2 ("Acceptance Crite
    - Edit a section of `PROJ-2`'s description, reopen `PROJ-1`, or update a section of the linked Confluence page -> click **Re-check** (`Review required` with exact section & version diff).
    - *(Optional Workflow Gate)*: In Jira Workflow settings, attach validator **Context Checkpoint Drift Gate** to a status transition and confirm drifted work items are deterministically blocked with a `CCP-V3` receipt message.
    - *(If Rovo is enabled)*: Open **Ask Rovo -> Context Sentinel** (powered by `rovo:skill` + `rovo:mcp`) or connect Claude Code / Cursor via `https://mcp.atlassian.com/v2/mcp` + `skills/context-checkpoint/SKILL.md`, and open **Context Drift Radar** in the Jira project sidebar.
-3. **Demo Video**: `[INSERT PUBLIC YOUTUBE DEMO URL < 5:00]`
+3. **Demo Video (`2m57s`, `1920x1080 30fps`)**: `[INSERT PUBLIC YOUTUBE DEMO URL < 3:00]`
