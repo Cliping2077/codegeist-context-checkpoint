@@ -1,11 +1,12 @@
 # Devpost Submission Copy — Grand-Prize Edition v8.1 (`docs/DEVPOST_SUBMISSION_READY.md`)
 
-> **READY FOR SUBMISSION**: 7-module Bidirectional Production App ARI (`v8.1` — `development v2.11.0` & `production v2.10.0`, both `Runs on Atlassian` eligible), Bold Human-First Atlassian UI + One-Click **Agent Recovery Delta Brief**, Pure-English Live Atlassian Cloud E2E Grand Slam (`one-atlas-xgel.atlassian.net`: Rovo `Context Sentinel` -> live Confluence `#4227350` byline `1 Lock (1 Drift!)` -> live Jira `Context Checkpoint Drift Gate` physically rejecting `CHK-2` transition `To Do -> In Progress` with `Transition failed`!), Live Product Site (`https://cliping2077.github.io/codegeist-context-checkpoint/`), Open-Source `SKILL.md` MCP Pack, and Production Judge Installation Link are verified and filled in. Only replace `[INSERT PUBLIC YOUTUBE DEMO URL < 3:00]` after uploading `codegeist-2026-context-checkpoint-demo.mp4` (`2m18s`, `1920x1080 30fps`)!
+> **READY FOR SUBMISSION**: 7-module Bidirectional Production App ARI (`v8.1` — `development v2.11.0` & `production v2.10.0`, both `Runs on Atlassian` eligible), Bold Human-First Atlassian UI + One-Click **Agent Recovery Delta Brief**, Pure-English Live Atlassian Cloud E2E Grand Slam (`one-atlas-xgel.atlassian.net`: Rovo `Context Sentinel` -> live Confluence `#4227350` byline `1 Lock (1 Drift!)` -> live Jira `Context Checkpoint Drift Gate` physically rejecting `CHK-2` transition `To Do -> In Progress` with `Transition failed`!), Live Product Site (`https://cliping2077.github.io/codegeist-context-checkpoint/`), Open-Source `SKILL.md` MCP Pack, Production Judge Installation Link, and Public 1080p YouTube Demo (`https://youtu.be/uN-Xsm7IQbI`, `2m18s`) are all verified and live!
 
 ---
 
 - **Project Title**: Context Checkpoint
 - **Tagline**: Cryptographic Jira & Confluence AST drift guard, Workflow & CI Merkle gates, Recovery Delta Briefs, and Rovo MCP + SKILL.md for coding agents.
+- **Public Demo Video URL (YouTube, 2m19s 1080p)**: `https://youtu.be/uN-Xsm7IQbI`
 - **Public Code Repository URL**: `https://github.com/Cliping2077/codegeist-context-checkpoint`
 - **Live Product Site URL**: `https://cliping2077.github.io/codegeist-context-checkpoint/`
 - **Public Privacy Policy URL**: `https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/PRIVACY.md`
@@ -68,4 +69,4 @@ Unlike LLM-prompt drift checkers or passive notification banners, **Context Chec
    - Edit a section of `PROJ-2`'s description, reopen `PROJ-1`, or update a section of the linked Confluence page -> click **Re-check** (`Review required` with exact section & version diff and one-click **Copy Recovery Delta**).
    - *(Optional Workflow Gate)*: In Jira Workflow settings, attach validator **Context Checkpoint Drift Gate** to a status transition and confirm drifted work items are deterministically blocked with a `CCP-V3` receipt message.
    - *(If Rovo is enabled)*: Open **Ask Rovo -> Context Sentinel** (powered by `rovo:skill` + `rovo:mcp`) or connect Claude Code / Cursor via `https://mcp.atlassian.com/v2/mcp` + `skills/context-checkpoint/SKILL.md`, and open **Context Drift Radar** in the Jira project sidebar.
-3. **Demo Video (`2m18s`, `1920x1080 30fps`)**: `[INSERT PUBLIC YOUTUBE DEMO URL < 3:00]`
+3. **Demo Video (`2m19s`, `1920x1080 30fps`, Public HD)**: `https://youtu.be/uN-Xsm7IQbI`

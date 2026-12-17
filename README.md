@@ -5,6 +5,7 @@
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC?logo=atlassian&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-44546F)
 [![Product Site](https://img.shields.io/badge/Live_Product_Site-GitHub_Pages-111827)](https://cliping2077.github.io/codegeist-context-checkpoint/)
+[![Watch Demo](https://img.shields.io/badge/Demo_Video-YouTube_1080p_(2m19s)-FF0000?logo=youtube&logoColor=white)](https://youtu.be/uN-Xsm7IQbI)
 
 > **Zero-trust cryptographic Jira ↔ Confluence drift guard for AI coding agents, workflow transitions, and offline CI pipelines.**  
 > 7 native Atlassian Forge modules (`development v2.11.0` & `production v2.10.0`, both **`Runs on Atlassian`** eligible): Human-First Jira Issue Cockpit (`jira:issuePanel`), Project Context Drift Radar (`jira:projectPage`), **Bidirectional Confluence Spec Lock Byline (`confluence:contentBylineItem` + dynamic live lock counter)**, Native Jira Workflow Transition Gate (`jira:workflowValidator`), 4-tool Atlassian MCP server (`rovo:mcp`), Native Rovo Skill (`rovo:skill`) + Open-Source `SKILL.md` Pack, and Assignable Context Sentinel Agent (`rovo:agent`) — with **zero external egress, zero stored confidential prose, read-only scopes, and zero runtime LLM cost**.
