@@ -45,6 +45,7 @@ modules:
         - check-context-checkpoint
         - list-project-checkpoints
         - get-handoff-receipt
+        - verify-handoff-receipt
 
   rovo:skill:
     - key: context-checkpoint-skill
@@ -56,6 +57,7 @@ modules:
           - check-context-checkpoint
           - list-project-checkpoints
           - get-handoff-receipt
+          - verify-handoff-receipt
 
   rovo:agent:
     - key: context-checkpoint-sentinel
@@ -87,6 +89,7 @@ modules:
         - check-context-checkpoint
         - list-project-checkpoints
         - get-handoff-receipt
+        - verify-handoff-receipt
       skills:
         - context-checkpoint-skill
 
@@ -159,6 +162,33 @@ modules:
           type: string
           description: Optional named baseline slot (defaults to default).
 
+    - key: verify-handoff-receipt
+      name: Verify Handoff Receipt
+      function: mcp-verify-receipt-fn
+      actionVerb: GET
+      description: Cryptographically verifies a ccp-receipt-v3 SHA-256 Merkle envelope
+        and cross-checks live Jira and Confluence freshness under caller permissions.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          description: Expected Jira issue key (for example, PROJ-123) to prevent replay.
+        receiptMarkdown:
+          title: PR Receipt Markdown
+          type: string
+          description: Pull request description or receipt Markdown containing the ccp-receipt-v3 envelope.
+        slot:
+          title: Baseline Slot
+          type: string
+          description: Optional expected baseline slot name.
+
+  trigger:
+    - key: context-checkpoint-event-pulse
+      function: event-pulse-fn
+      events:
+        - avi:jira:updated:issue
+        - avi:confluence:updated:page
+
   function:
     - key: panel-resolver
       handler: index.panelHandler
@@ -166,6 +196,8 @@ modules:
       handler: index.projectHandler
     - key: workflow-validator-fn
       handler: index.workflowValidatorHandler
+    - key: event-pulse-fn
+      handler: index.eventPulseHandler
     - key: confluence-resolver
       handler: index.confluenceHandler
     - key: conf-byline-props-fn
@@ -178,6 +210,8 @@ modules:
       handler: index.mcpListProjectHandler
     - key: mcp-receipt-fn
       handler: index.mcpReceiptHandler
+    - key: mcp-verify-receipt-fn
+      handler: index.mcpVerifyReceiptHandler
 
 resources:
   - key: issue-panel-ui
@@ -189,6 +223,7 @@ resources:
 
 permissions:
   scopes:
+    - read:confluence-content.summary
     - read:jira-work
     - read:page:confluence
     - storage:app

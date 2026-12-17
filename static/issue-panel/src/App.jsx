@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke, view, router } from '@forge/bridge';
+import { verifyReceiptInBrowser } from './merkleVerifierBrowser.js';
+import { buildJudgeSandboxReport } from './judgeSandboxFixtures.js';
 
 const STATUS_META = {
   NO_CHECKPOINT: {
@@ -572,7 +574,10 @@ export default function App({
   const [confirmMode, setConfirmMode] = useState(null);
   const [showHashes, setShowHashes] = useState(false);
   const [copiedBanner, setCopiedBanner] = useState(null);
+  const [sandboxStep, setSandboxStep] = useState(null);
+  const [merkleCheckResult, setMerkleCheckResult] = useState(null);
   const inFlightRef = useRef(false);
+  const lastAutoSyncMsRef = useRef(0);
 
   useEffect(() => {
     if (bridge.view?.theme?.enable) {
@@ -617,6 +622,38 @@ export default function App({
       loadStatus('loading', selectedSlot, false);
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // v9.0 Zero-Click Live Sync: silently re-verifies when developer/judge switches back
+  // from editing a Confluence spec or Jira blocker tab (zero spinner flash, throttled 2.5s).
+  useEffect(() => {
+    if (initialReport || typeof window === 'undefined' || typeof document === 'undefined') {
+      return undefined;
+    }
+    const silentSync = async () => {
+      if (document.visibilityState === 'hidden') return;
+      if (inFlightRef.current || sandboxStep !== null || confirmMode !== null) return;
+      const now = Date.now();
+      if (now - lastAutoSyncMsRef.current < 2500) return;
+      lastAutoSyncMsRef.current = now;
+      try {
+        const res = await bridge.invoke('getStatus', { slot: selectedSlot });
+        if (res?.issueKey) setIssueKey(res.issueKey);
+        if (res?.report) setReport(res.report);
+      } catch {
+        // Silent background check ignores transient network blips
+      }
+    };
+    window.addEventListener('focus', silentSync);
+    document.addEventListener('visibilitychange', silentSync);
+    return () => {
+      window.removeEventListener('focus', silentSync);
+      document.removeEventListener('visibilitychange', silentSync);
+    };
+  }, [bridge, confirmMode, initialReport, sandboxStep, selectedSlot]);
+
+  useEffect(() => {
+    setMerkleCheckResult(null);
+  }, [selectedSlot, sandboxStep, report?.merkle?.currentRoot]);
 
   const handleSelectSlot = (nextSlot) => {
     if (busyAction !== null || nextSlot === selectedSlot) return;
@@ -696,21 +733,26 @@ export default function App({
     setTimeout(() => setCopiedBanner(null), 3000);
   };
 
-  const activeStatus = report?.status || 'CANNOT_VERIFY';
+  const activeReport = sandboxStep
+    ? buildJudgeSandboxReport(sandboxStep, issueKey || report?.scope?.anchorKey || 'CHK-2')
+    : report;
+
+  const activeStatus = activeReport?.status || 'CANNOT_VERIFY';
   const meta = STATUS_META[activeStatus] || STATUS_META.CANNOT_VERIFY;
   const hasBaseline =
-    Boolean(report?.checkpointAt) ||
-    (report &&
-      report.status !== 'NO_CHECKPOINT' &&
-      !report.reasonCodes?.includes('ANCHOR_UNAVAILABLE') &&
-      !report.reasonCodes?.includes('UNTRUSTED_CONTEXT'));
+    !sandboxStep &&
+    (Boolean(activeReport?.checkpointAt) ||
+      (activeReport &&
+        activeReport.status !== 'NO_CHECKPOINT' &&
+        !activeReport.reasonCodes?.includes('ANCHOR_UNAVAILABLE') &&
+        !activeReport.reasonCodes?.includes('UNTRUSTED_CONTEXT')));
   const isBusy = busyAction !== null;
-  const liveAnchor = report?.liveView?.anchor || null;
-  const liveParent = report?.liveView?.parent || null;
-  const liveSubtasks = report?.liveView?.subtasks || [];
-  const liveDeps = report?.liveView?.dependencies || [];
-  const liveConf = report?.liveView?.confluencePages || [];
-  const capturedSlotSet = new Set((report?.availableSlots || []).map((s) => s.slot));
+  const liveAnchor = activeReport?.liveView?.anchor || null;
+  const liveParent = activeReport?.liveView?.parent || null;
+  const liveSubtasks = activeReport?.liveView?.subtasks || [];
+  const liveDeps = activeReport?.liveView?.dependencies || [];
+  const liveConf = activeReport?.liveView?.confluencePages || [];
+  const capturedSlotSet = new Set((activeReport?.availableSlots || []).map((s) => s.slot));
   const allSlotNames = Array.from(new Set([...PRESET_SLOTS, ...capturedSlotSet]));
   const totalGraphNodes =
     1 + (liveParent ? 1 : 0) + liveSubtasks.length + liveDeps.length + liveConf.length;
@@ -725,13 +767,13 @@ export default function App({
     if (liveAnchor.summaryChanged) {
       anchorDiffNotes.push('Task summary edited');
     }
-    if (report?.structuralDiff?.facetChanges?.length > 0) {
-      for (const fc of report.structuralDiff.facetChanges) {
+    if (activeReport?.structuralDiff?.facetChanges?.length > 0) {
+      for (const fc of activeReport.structuralDiff.facetChanges) {
         anchorDiffNotes.push(fc.label);
       }
     }
-    if (report?.structuralDiff?.sectionDiffs?.length > 0) {
-      for (const sd of report.structuralDiff.sectionDiffs) {
+    if (activeReport?.structuralDiff?.sectionDiffs?.length > 0) {
+      for (const sd of activeReport.structuralDiff.sectionDiffs) {
         if (sd.changeType === 'sections_removed') {
           anchorDiffNotes.push(`${sd.removedCount} section(s) removed`);
         } else if (sd.changeType === 'section_added') {
@@ -872,7 +914,7 @@ export default function App({
   const renderContextItem = (item) => {
     const dotCls = item.drifted
       ? 'cp-dot cp-dot-changed cp-v7-item-dot'
-      : report?.status === 'NO_CHECKPOINT'
+      : activeReport?.status === 'NO_CHECKPOINT'
       ? 'cp-dot cp-dot-none cp-v7-item-dot'
       : 'cp-dot cp-dot-same cp-v7-item-dot';
 
@@ -922,7 +964,7 @@ export default function App({
             </div>
           ) : (
             <span className="cp-v7-meta-line">
-              {report?.status === 'NO_CHECKPOINT' ? 'Monitored' : 'Matched'}
+              {activeReport?.status === 'NO_CHECKPOINT' ? 'Monitored' : 'Matched'}
             </span>
           )}
         </div>
@@ -931,18 +973,18 @@ export default function App({
   };
 
   const heroTitle =
-    report?.status === 'UNCHANGED'
+    activeReport?.status === 'UNCHANGED'
       ? 'Context matches baseline'
-      : report?.status === 'REVIEW_REQUIRED'
-      ? `${report.changes?.length || driftedItems.length || 1} change${
-          (report.changes?.length || driftedItems.length || 1) === 1 ? '' : 's'
+      : activeReport?.status === 'REVIEW_REQUIRED'
+      ? `${activeReport.changes?.length || driftedItems.length || 1} change${
+          (activeReport.changes?.length || driftedItems.length || 1) === 1 ? '' : 's'
         } detected`
-      : report?.status === 'CANNOT_VERIFY'
+      : activeReport?.status === 'CANNOT_VERIFY'
       ? 'Cannot verify context'
       : 'No baseline locked yet';
 
   const gateLabel =
-    report?.status === 'UNCHANGED' ? 'Workflow Gate: Pass' : 'Workflow Gate: Blocked';
+    activeReport?.status === 'UNCHANGED' ? 'Workflow Gate: Pass' : 'Workflow Gate: Blocked';
 
   return (
     <div className="cp-v7-shell" aria-busy={isBusy}>
@@ -976,7 +1018,7 @@ export default function App({
           </span>
         </div>
 
-        {report && (
+        {activeReport && (
           <nav className="cp-v7-seg" aria-label="Context Checkpoint views">
             <button
               type="button"
@@ -1077,7 +1119,46 @@ export default function App({
         </div>
       )}
 
-      {busyAction === 'loading' && !report ? (
+      {sandboxStep && (
+        <div className="cp-v9-sandbox-bar" role="region" aria-label="Interactive synthetic judge sandbox">
+          <div className="cp-v9-sandbox-left">
+            <span className="cp-lozenge cp-lozenge-info">Synthetic Sandbox</span>
+            <span>Zero Jira writes · 30s cross-product walkthrough</span>
+          </div>
+          <div className="cp-v9-sandbox-steps">
+            <button
+              type="button"
+              className={sandboxStep === 'locked' ? 'cp-btn cp-btn-primary' : 'cp-btn'}
+              onClick={() => setSandboxStep('locked')}
+            >
+              1. Pin v3
+            </button>
+            <button
+              type="button"
+              className={sandboxStep === 'drifted' ? 'cp-btn cp-btn-primary' : 'cp-btn'}
+              onClick={() => setSandboxStep('drifted')}
+            >
+              2. Spec v4 Drift
+            </button>
+            <button
+              type="button"
+              className={sandboxStep === 'revoked' ? 'cp-btn cp-btn-primary' : 'cp-btn'}
+              onClick={() => setSandboxStep('revoked')}
+            >
+              3. 403 Fail-Closed
+            </button>
+            <button
+              type="button"
+              className="cp-v7-btn-ghost"
+              onClick={() => setSandboxStep(null)}
+            >
+              Exit
+            </button>
+          </div>
+        </div>
+      )}
+
+      {busyAction === 'loading' && !activeReport ? (
         <div className="cp-v7-hero cp-banner-none" role="status" aria-live="polite">
           <div className="cp-v7-hero-copy">
             <h2 className="cp-v7-hero-title">Checking context…</h2>
@@ -1085,7 +1166,7 @@ export default function App({
           </div>
         </div>
       ) : (
-        report && (
+        activeReport && (
           <>
             <section
               className={`cp-v7-hero ${meta.bannerClass.replace('cp-banner ', '')}`}
@@ -1093,29 +1174,76 @@ export default function App({
               aria-live="polite"
             >
               <div className="cp-v7-hero-left">
-                <IntegrityRing status={report.status} driftCount={report.changes?.length || 0} />
+                <IntegrityRing status={activeReport.status} driftCount={activeReport.changes?.length || 0} />
                 <div className="cp-v7-hero-copy">
                   <div className="cp-v7-hero-title-row">
                     <h2 className="cp-v7-hero-title">{heroTitle}</h2>
                     <span className={meta.lozengeClass}>{meta.label}</span>
+                    {activeReport.liveEventPulse?.postBaselineEventsCount > 0 && (
+                      <span className="cp-v9-pulse-pill">
+                        Live event synced
+                      </span>
+                    )}
                   </div>
                   <p className="cp-v7-hero-sub">
-                    {gateLabel} · {report.recommendation}
+                    {gateLabel} · {activeReport.recommendation}
                   </p>
                 </div>
               </div>
 
               <div className="cp-v7-hero-actions">
-                {report.status === 'NO_CHECKPOINT' ? (
-                  <button
-                    type="button"
-                    className="cp-btn cp-btn-primary"
-                    disabled={isBusy}
-                    onClick={handleCaptureNew}
-                  >
-                    {busyAction === 'capture' ? 'Capturing…' : 'Capture checkpoint'}
-                  </button>
-                ) : report.status === 'REVIEW_REQUIRED' && report.artifacts?.recoveryDeltaBrief ? (
+                {sandboxStep ? (
+                  sandboxStep === 'drifted' && activeReport.artifacts?.recoveryDeltaBrief ? (
+                    <>
+                      <button
+                        type="button"
+                        className="cp-btn cp-btn-delta"
+                        onClick={() =>
+                          handleCopyText(
+                            'Agent Recovery Delta Brief',
+                            activeReport.artifacts.recoveryDeltaBrief
+                          )
+                        }
+                      >
+                        Copy Recovery Delta
+                      </button>
+                      <button
+                        type="button"
+                        className="cp-btn"
+                        onClick={() => setSandboxStep('locked')}
+                      >
+                        Re-align to baseline
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="cp-btn cp-btn-primary"
+                      onClick={() => setSandboxStep(sandboxStep === 'locked' ? 'drifted' : 'locked')}
+                    >
+                      {sandboxStep === 'locked' ? 'Simulate mid-sprint drift →' : 'Reset to locked v3'}
+                    </button>
+                  )
+                ) : activeReport.status === 'NO_CHECKPOINT' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="cp-btn cp-btn-primary"
+                      disabled={isBusy}
+                      onClick={handleCaptureNew}
+                    >
+                      {busyAction === 'capture' ? 'Capturing…' : 'Capture checkpoint'}
+                    </button>
+                    <button
+                      type="button"
+                      className="cp-btn"
+                      disabled={isBusy}
+                      onClick={() => setSandboxStep('drifted')}
+                    >
+                      30s interactive tour
+                    </button>
+                  </>
+                ) : activeReport.status === 'REVIEW_REQUIRED' && activeReport.artifacts?.recoveryDeltaBrief ? (
                   <>
                     <button
                       type="button"
@@ -1123,7 +1251,7 @@ export default function App({
                       onClick={() =>
                         handleCopyText(
                           'Agent Recovery Delta Brief',
-                          report.artifacts.recoveryDeltaBrief
+                          activeReport.artifacts.recoveryDeltaBrief
                         )
                       }
                     >
@@ -1161,9 +1289,9 @@ export default function App({
               </div>
             </section>
 
-            {report.unavailableNotice && (
+            {activeReport.unavailableNotice && (
               <div className="cp-unavailable-box" role="alert">
-                {report.unavailableNotice}
+                {activeReport.unavailableNotice}
               </div>
             )}
 
@@ -1192,7 +1320,7 @@ export default function App({
                 ) : steadyItems.length > 0 ? (
                   <section className="cp-v7-section" aria-label="Monitored context items">
                     <div className="cp-v7-kicker">
-                      {report.status === 'NO_CHECKPOINT'
+                      {activeReport.status === 'NO_CHECKPOINT'
                         ? `Will monitor (${steadyItems.length})`
                         : `Monitored context (${steadyItems.length})`}
                     </div>
@@ -1209,8 +1337,8 @@ export default function App({
                 <div className="cp-v7-kicker">Connected work &amp; specification graph</div>
                 {liveAnchor ? (
                   <ConnectedTopologySvg
-                    report={report}
-                    issueKey={issueKey || report.scope?.anchorKey}
+                    report={activeReport}
+                    issueKey={issueKey || activeReport.scope?.anchorKey}
                     onOpenIssue={handleOpenIssue}
                     onOpenConfluence={handleOpenConfluence}
                   />
@@ -1224,25 +1352,70 @@ export default function App({
 
             {activeTab === 'handoff' && (
               <section className="cp-v7-proof-stack" aria-label="Cryptographic proof and agent handoff">
-                {report.merkle && (
+                {activeReport.merkle && (
                   <div className="cp-v7-section">
                     <div className="cp-v7-header">
                       <span className="cp-v7-kicker">SHA-256 Merkle Proof</span>
-                      {report.merkle.receiptId && (
-                        <span className="cp-receipt-pill">{report.merkle.receiptId}</span>
+                      {activeReport.merkle.receiptId && (
+                        <span className="cp-receipt-pill">{activeReport.merkle.receiptId}</span>
                       )}
                     </div>
-                    <MerkleTreeDiagram report={report} />
+                    <MerkleTreeDiagram report={activeReport} />
                     <div className="cp-hash">
-                      Baseline Root: {report.merkle.baselineRoot || '(No baseline captured yet)'}
+                      Baseline Root: {activeReport.merkle.baselineRoot || '(No baseline captured yet)'}
                     </div>
                     <div className="cp-hash">
-                      Live Verified Root: {report.merkle.currentRoot || '—'} ({report.merkle.leafCount} leaves)
+                      Live Verified Root: {activeReport.merkle.currentRoot || '—'} ({activeReport.merkle.leafCount} leaves)
                     </div>
+                    {activeReport.artifacts?.prReceipt && (
+                      <div
+                        className={
+                          merkleCheckResult
+                            ? merkleCheckResult.ok
+                              ? 'cp-v9-verify-bar cp-v9-verify-ok'
+                              : 'cp-v9-verify-bar cp-v9-verify-fail'
+                            : 'cp-v9-verify-bar'
+                        }
+                      >
+                        <span>
+                          {merkleCheckResult
+                            ? merkleCheckResult.detail
+                            : 'Test deterministic FIPS 180-4 SHA-256 Merkle verification directly in browser:'}
+                        </span>
+                        <div className="cp-actions">
+                          <button
+                            type="button"
+                            className="cp-btn"
+                            onClick={() =>
+                              setMerkleCheckResult(
+                                verifyReceiptInBrowser(activeReport.artifacts.prReceipt, {
+                                  simulateTamper: false,
+                                })
+                              )
+                            }
+                          >
+                            Verify Merkle proof
+                          </button>
+                          <button
+                            type="button"
+                            className="cp-btn"
+                            onClick={() =>
+                              setMerkleCheckResult(
+                                verifyReceiptInBrowser(activeReport.artifacts.prReceipt, {
+                                  simulateTamper: true,
+                                })
+                              )
+                            }
+                          >
+                            Simulate 1-byte tamper
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {report.artifacts?.recoveryDeltaBrief && (
+                {activeReport.artifacts?.recoveryDeltaBrief && (
                   <div className="cp-v7-proof-block">
                     <div className="cp-v7-header">
                       <span className="cp-v7-item-title">Incremental Recovery Delta Brief</span>
@@ -1252,14 +1425,14 @@ export default function App({
                         onClick={() =>
                           handleCopyText(
                             'Agent Recovery Delta Brief',
-                            report.artifacts.recoveryDeltaBrief
+                            activeReport.artifacts.recoveryDeltaBrief
                           )
                         }
                       >
                         Copy Recovery Delta
                       </button>
                     </div>
-                    <pre className="cp-preview">{report.artifacts.recoveryDeltaBrief}</pre>
+                    <pre className="cp-preview">{activeReport.artifacts.recoveryDeltaBrief}</pre>
                   </div>
                 )}
 
@@ -1269,16 +1442,16 @@ export default function App({
                     <button
                       type="button"
                       className="cp-btn cp-btn-primary"
-                      disabled={!report.artifacts?.handoffPrompt}
+                      disabled={!activeReport.artifacts?.handoffPrompt}
                       onClick={() =>
-                        handleCopyText('Agent Handoff Contract', report.artifacts?.handoffPrompt)
+                        handleCopyText('Agent Handoff Contract', activeReport.artifacts?.handoffPrompt)
                       }
                     >
                       Copy Agent Handoff Prompt
                     </button>
                   </div>
                   <pre className="cp-preview">
-                    {report.artifacts?.handoffPrompt || 'Capture a checkpoint first to generate a bound handoff contract.'}
+                    {activeReport.artifacts?.handoffPrompt || 'Capture a checkpoint first to generate a bound handoff contract.'}
                   </pre>
                 </div>
 
@@ -1288,16 +1461,16 @@ export default function App({
                     <button
                       type="button"
                       className="cp-btn"
-                      disabled={!report.artifacts?.prReceipt}
+                      disabled={!activeReport.artifacts?.prReceipt}
                       onClick={() =>
-                        handleCopyText('PR Verification Receipt', report.artifacts?.prReceipt)
+                        handleCopyText('PR Verification Receipt', activeReport.artifacts?.prReceipt)
                       }
                     >
                       Copy PR Receipt
                     </button>
                   </div>
                   <pre className="cp-preview">
-                    {report.artifacts?.prReceipt || 'Verification receipt unavailable.'}
+                    {activeReport.artifacts?.prReceipt || 'Verification receipt unavailable.'}
                   </pre>
                 </div>
 
@@ -1311,7 +1484,7 @@ export default function App({
                         handleCopyText(
                           'MCP & CI Quick-Start',
                           `claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
-                            issueKey || report.scope?.anchorKey || 'PROJ-123'
+                            issueKey || activeReport.scope?.anchorKey || 'PROJ-123'
                           } --max-age-minutes 120`
                         )
                       }
@@ -1320,21 +1493,21 @@ export default function App({
                     </button>
                   </div>
                   <pre className="cp-preview">{`# 1. Connect coding agent to Atlassian MCP v2\nclaude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\n\n# 2. Verify ccp-receipt-v3 offline in CI (zero Jira credentials)\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
-                    issueKey || report.scope?.anchorKey || 'PROJ-123'
+                    issueKey || activeReport.scope?.anchorKey || 'PROJ-123'
                   } --max-age-minutes 120`}</pre>
                 </div>
 
                 <details className="cp-v7-disclosure">
                   <summary>
-                    ▸ Activity log ({report.auditLog?.length || 0} events)
+                    ▸ Activity log ({activeReport.auditLog?.length || 0} events)
                   </summary>
-                  {!report.auditLog || report.auditLog.length === 0 ? (
+                  {!activeReport.auditLog || activeReport.auditLog.length === 0 ? (
                     <div className="cp-v7-item-sub">
                       No verification events recorded in slot &ldquo;{selectedSlot}&rdquo; yet.
                     </div>
                   ) : (
                     <div className="cp-v7-list">
-                      {report.auditLog.map((ev, idx) => (
+                      {activeReport.auditLog.map((ev, idx) => (
                         <div className="cp-v7-item" key={`aud-${idx}-${ev.at}`}>
                           <div className="cp-v7-item-body">
                             <div className="cp-v7-item-title">
@@ -1364,37 +1537,46 @@ export default function App({
 
             <footer className="cp-v7-footer-bar">
               <span>Zero raw prose stored · Checked live under your Jira permissions</span>
-              {report.status !== 'NO_CHECKPOINT' && (
-                <div className="cp-v7-footer-actions">
-                  {report.status === 'REVIEW_REQUIRED' && (
+              <div className="cp-v7-footer-actions">
+                <button
+                  type="button"
+                  className="cp-v7-btn-ghost"
+                  onClick={() => setSandboxStep((cur) => (cur ? null : 'drifted'))}
+                >
+                  {sandboxStep ? 'Exit tour' : 'Interactive tour'}
+                </button>
+                {!sandboxStep && activeReport.status !== 'NO_CHECKPOINT' && (
+                  <>
+                    {activeReport.status === 'REVIEW_REQUIRED' && (
+                      <button
+                        type="button"
+                        className="cp-v7-btn-ghost"
+                        disabled={isBusy}
+                        onClick={() => loadStatus('recheck', selectedSlot, true)}
+                      >
+                        Re-check
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="cp-v7-btn-ghost"
-                      disabled={isBusy}
-                      onClick={() => loadStatus('recheck', selectedSlot, true)}
+                      onClick={() => setShowHashes((v) => !v)}
                     >
-                      Re-check
+                      {showHashes ? 'Hide hashes' : 'Hashes'}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    className="cp-v7-btn-ghost"
-                    onClick={() => setShowHashes((v) => !v)}
-                  >
-                    {showHashes ? 'Hide hashes' : 'Hashes'}
-                  </button>
-                  {hasBaseline && (
-                    <button
-                      type="button"
-                      className="cp-v7-btn-ghost"
-                      disabled={isBusy}
-                      onClick={() => setConfirmMode(confirmMode === 'delete' ? null : 'delete')}
-                    >
-                      Delete
-                    </button>
-                  )}
-                </div>
-              )}
+                    {hasBaseline && (
+                      <button
+                        type="button"
+                        className="cp-v7-btn-ghost"
+                        disabled={isBusy}
+                        onClick={() => setConfirmMode(confirmMode === 'delete' ? null : 'delete')}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
             </footer>
           </>
         )

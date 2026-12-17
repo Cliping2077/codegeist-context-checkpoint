@@ -83,6 +83,7 @@ export default function ProjectApp({
   const [copiedMsg, setCopiedMsg] = useState(null);
   const [showMarkdown, setShowMarkdown] = useState(false);
   const inFlight = useRef(false);
+  const lastSyncRef = useRef(0);
 
   useEffect(() => {
     if (bridge.view?.theme?.enable) {
@@ -115,6 +116,30 @@ export default function ProjectApp({
       runSweep();
     }
   }, [initialData, runSweep]);
+
+  useEffect(() => {
+    if (initialData || typeof window === 'undefined' || typeof document === 'undefined') {
+      return undefined;
+    }
+    const silentSync = async () => {
+      if (document.visibilityState === 'hidden' || inFlight.current) return;
+      const now = Date.now();
+      if (now - lastSyncRef.current < 2500) return;
+      lastSyncRef.current = now;
+      try {
+        const res = await bridge.invoke('sweepProject', {});
+        if (res?.ok) setData(res);
+      } catch {
+        // Ignore transient background sweep error
+      }
+    };
+    window.addEventListener('focus', silentSync);
+    document.addEventListener('visibilitychange', silentSync);
+    return () => {
+      window.removeEventListener('focus', silentSync);
+      document.removeEventListener('visibilitychange', silentSync);
+    };
+  }, [bridge, initialData]);
 
   const handleQuickCapture = async (e) => {
     e.preventDefault();

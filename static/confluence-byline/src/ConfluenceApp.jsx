@@ -12,6 +12,7 @@ export default function ConfluenceApp({
   const [busy, setBusy] = useState(!initialImpact);
   const [errorMsg, setErrorMsg] = useState(null);
   const inFlight = useRef(false);
+  const lastSyncRef = useRef(0);
 
   useEffect(() => {
     if (bridge.view?.theme?.enable) {
@@ -44,6 +45,30 @@ export default function ConfluenceApp({
       loadImpact();
     }
   }, [initialImpact, loadImpact]);
+
+  useEffect(() => {
+    if (initialImpact || typeof window === 'undefined' || typeof document === 'undefined') {
+      return undefined;
+    }
+    const silentSync = async () => {
+      if (document.visibilityState === 'hidden' || inFlight.current) return;
+      const now = Date.now();
+      if (now - lastSyncRef.current < 2500) return;
+      lastSyncRef.current = now;
+      try {
+        const res = await bridge.invoke('getPageImpact', {});
+        if (res?.ok) setImpact(res);
+      } catch {
+        // Ignore background sync blip
+      }
+    };
+    window.addEventListener('focus', silentSync);
+    document.addEventListener('visibilitychange', silentSync);
+    return () => {
+      window.removeEventListener('focus', silentSync);
+      document.removeEventListener('visibilitychange', silentSync);
+    };
+  }, [bridge, initialImpact]);
 
   const handleOpenIssue = (key) => {
     if (!key || !VALID_JIRA_KEY.test(key)) return;

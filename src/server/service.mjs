@@ -658,6 +658,52 @@ export function createCheckpointService({
         includeLivePreviews,
       });
 
+      if (storedRecord.snapshot && typeof store.getPlatformEventPulses === 'function') {
+        const pulseTargets = [
+          { sourceKind: 'jira', sourceId: resolvedAnchorId },
+          ...collectBaselineJiraIds(storedRecord.snapshot).map((id) => ({
+            sourceKind: 'jira',
+            sourceId: id,
+          })),
+          ...finalLive.contextInput.dependencies.map((d) => ({
+            sourceKind: 'jira',
+            sourceId: d.id,
+          })),
+          ...(storedRecord.snapshot.confluencePages || []).map((p) => ({
+            sourceKind: 'confluence',
+            sourceId: p.id,
+          })),
+          ...(finalLive.contextInput.confluencePages || []).map((p) => ({
+            sourceKind: 'confluence',
+            sourceId: p.id,
+          })),
+        ];
+        const rawPulses = await store.getPlatformEventPulses({
+          installScope: cleanPrincipal.installScope,
+          targets: pulseTargets,
+        });
+        const capturedMs = Date.parse(storedRecord.snapshot.capturedAt || '');
+        const postBaseline = rawPulses.filter((p) => {
+          const evMs = Date.parse(p.lastEventAt || '');
+          return Number.isFinite(capturedMs) && Number.isFinite(evMs) && evMs > capturedMs;
+        });
+        const latestEventAt =
+          postBaseline.length > 0
+            ? postBaseline
+                .map((p) => p.lastEventAt)
+                .sort()
+                .at(-1)
+            : null;
+        report.liveEventPulse = {
+          active: true,
+          postBaselineEventsCount: postBaseline.reduce((acc, p) => acc + (p.eventCount || 1), 0),
+          touchedSourcesCount: postBaseline.length,
+          latestEventAt,
+          confluenceTriggered: postBaseline.some((p) => p.sourceKind === 'confluence'),
+          jiraTriggered: postBaseline.some((p) => p.sourceKind === 'jira'),
+        };
+      }
+
       if (!includeLivePreviews) {
         delete report.liveView;
       }

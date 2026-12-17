@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Standalone Zero-Dependency Cryptographic Receipt Verifier for Git Pre-Push Hooks,
-// GitHub Actions, and Bitbucket Pipelines (`node cli/verify-receipt.mjs <file> [--max-age-minutes 240]`).
+// GitHub Actions, and Bitbucket Pipelines:
+//   node cli/verify-receipt.mjs [--file] <pr-body.md> [--issue PROJ-123] [--slot default] [--max-age-minutes 240] [--json]
 // Verifies embedded `ccp-receipt-v3` SHA-256 Merkle trees & inclusion proofs 100% offline
 // without requiring Jira API credentials or external network egress in CI.
 import fs from 'node:fs';
@@ -8,7 +9,10 @@ import { computeMerkleTree, verifyMerkleProof } from '../src/core/receipt.mjs';
 
 const RECEIPT_REGEX = /<!--\s*context-checkpoint-receipt-v3:\s*(\{[\s\S]*?\})\s*-->/;
 
-export function verifyReceiptMarkdown(markdownText, { maxAgeMinutes = 240, nowMs = Date.now() } = {}) {
+export function verifyReceiptMarkdown(
+  markdownText,
+  { maxAgeMinutes = 240, nowMs = Date.now(), expectedIssueKey = null, expectedSlot = null } = {}
+) {
   if (typeof markdownText !== 'string' || !markdownText.trim()) {
     return { ok: false, code: 'EMPTY_INPUT', reason: 'Input text is empty.' };
   }
@@ -26,11 +30,43 @@ export function verifyReceiptMarkdown(markdownText, { maxAgeMinutes = 240, nowMs
   try {
     env = JSON.parse(match[1]);
   } catch {
-    return { ok: false, code: 'MALFORMED_RECEIPT_JSON', reason: 'Receipt JSON envelope is malformed.' };
+    return {
+      ok: false,
+      code: 'MALFORMED_RECEIPT_JSON',
+      reason: 'Receipt JSON envelope is malformed.',
+    };
   }
 
   if (!env || env.schema !== 'ccp-receipt-v3') {
     return { ok: false, code: 'UNSUPPORTED_SCHEMA', reason: 'Unsupported receipt schema version.' };
+  }
+
+  if (
+    typeof expectedIssueKey === 'string' &&
+    expectedIssueKey.trim() &&
+    String(env.issueKey || '').trim().toUpperCase() !== expectedIssueKey.trim().toUpperCase()
+  ) {
+    return {
+      ok: false,
+      code: 'ISSUE_KEY_MISMATCH',
+      reason: `Receipt belongs to issue "${env.issueKey}" instead of expected "${expectedIssueKey.trim().toUpperCase()}" (replay prevented).`,
+      issueKey: env.issueKey,
+      slot: env.slot,
+    };
+  }
+
+  if (
+    typeof expectedSlot === 'string' &&
+    expectedSlot.trim() &&
+    String(env.slot || '').trim().toLowerCase() !== expectedSlot.trim().toLowerCase()
+  ) {
+    return {
+      ok: false,
+      code: 'SLOT_MISMATCH',
+      reason: `Receipt belongs to slot "${env.slot}" instead of expected "${expectedSlot.trim().toLowerCase()}".`,
+      issueKey: env.issueKey,
+      slot: env.slot,
+    };
   }
 
   if (env.status !== 'UNCHANGED') {
@@ -55,7 +91,12 @@ export function verifyReceiptMarkdown(markdownText, { maxAgeMinutes = 240, nowMs
     };
   }
 
-  if (!Array.isArray(env.leaves) || env.leaves.length === 0 || !Array.isArray(env.proofs) || env.proofs.length !== env.leaves.length) {
+  if (
+    !Array.isArray(env.leaves) ||
+    env.leaves.length === 0 ||
+    !Array.isArray(env.proofs) ||
+    env.proofs.length !== env.leaves.length
+  ) {
     return {
       ok: false,
       code: 'MISSING_MERKLE_LEAVES',
@@ -69,7 +110,8 @@ export function verifyReceiptMarkdown(markdownText, { maxAgeMinutes = 240, nowMs
     return {
       ok: false,
       code: 'TAMPERED_MERKLE_TREE',
-      reason: 'Recomputed SHA-256 Merkle root does not match declared receipt root (tampering detected).',
+      reason:
+        'Recomputed SHA-256 Merkle root does not match declared receipt root (tampering detected).',
     };
   }
 
@@ -95,7 +137,11 @@ export function verifyReceiptMarkdown(markdownText, { maxAgeMinutes = 240, nowMs
 
   const checkedMs = Date.parse(env.checkedAt || '');
   if (!Number.isFinite(checkedMs)) {
-    return { ok: false, code: 'INVALID_TIMESTAMP', reason: 'Invalid checkedAt timestamp in receipt.' };
+    return {
+      ok: false,
+      code: 'INVALID_TIMESTAMP',
+      reason: 'Invalid checkedAt timestamp in receipt.',
+    };
   }
 
   if (Number.isFinite(maxAgeMinutes) && maxAgeMinutes > 0) {
@@ -121,24 +167,56 @@ export function verifyReceiptMarkdown(markdownText, { maxAgeMinutes = 240, nowMs
   };
 }
 
-if (process.argv[1]?.endsWith('verify-receipt.mjs')) {
-  const args = process.argv.slice(2);
+export function parseVerifyCliArgs(args = []) {
   let filePath = null;
   let maxAgeMinutes = 240;
+  let expectedIssueKey = null;
+  let expectedSlot = null;
+  let jsonOutput = false;
 
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--max-age-minutes' && args[i + 1]) {
+    const arg = args[i];
+    if ((arg === '--file' || arg === '-f') && args[i + 1]) {
+      filePath = args[++i];
+    } else if (arg === '--max-age-minutes' && args[i + 1]) {
       maxAgeMinutes = Number(args[++i]);
-    } else if (!args[i].startsWith('--')) {
-      filePath = args[i];
+    } else if (arg === '--issue' && args[i + 1]) {
+      expectedIssueKey = args[++i];
+    } else if (arg === '--slot' && args[i + 1]) {
+      expectedSlot = args[++i];
+    } else if (arg === '--json') {
+      jsonOutput = true;
+    } else if (!arg.startsWith('--') && !filePath) {
+      filePath = arg;
     }
   }
 
-  const text = filePath
-    ? fs.readFileSync(filePath, 'utf8')
+  return {
+    filePath,
+    maxAgeMinutes,
+    expectedIssueKey,
+    expectedSlot,
+    jsonOutput,
+  };
+}
+
+if (process.argv[1]?.endsWith('verify-receipt.mjs')) {
+  const parsed = parseVerifyCliArgs(process.argv.slice(2));
+  const text = parsed.filePath
+    ? fs.readFileSync(parsed.filePath, 'utf8')
     : fs.readFileSync(0, 'utf8');
 
-  const res = verifyReceiptMarkdown(text, { maxAgeMinutes });
+  const res = verifyReceiptMarkdown(text, {
+    maxAgeMinutes: parsed.maxAgeMinutes,
+    expectedIssueKey: parsed.expectedIssueKey,
+    expectedSlot: parsed.expectedSlot,
+  });
+
+  if (parsed.jsonOutput) {
+    console.log(JSON.stringify(res));
+    process.exit(res.ok ? 0 : 1);
+  }
+
   if (!res.ok) {
     console.error(`[Context Checkpoint CI Gate FAILED] ${res.code}: ${res.reason}`);
     process.exit(1);

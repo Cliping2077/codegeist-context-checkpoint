@@ -1460,3 +1460,74 @@ body {
   padding-top: 16px;
   border-top: 1px solid var(--cp-border);
 }
+
+/* v9.0 Interactive Judge Sandbox Ribbon & In-Browser Merkle Verifier (Strict 4/8px Grid) */
+.cp-v9-sandbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--cp-info-border);
+  background-color: var(--cp-info-bg);
+}
+
+.cp-v9-sandbox-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cp-info-text);
+}
+
+.cp-v9-sandbox-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-v9-pulse-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background-color: var(--cp-info-bg);
+  color: var(--cp-info-text);
+  border: 1px solid rgba(37, 99, 235, 0.24);
+}
+
+.cp-v9-verify-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--cp-border);
+  background-color: var(--cp-surface-sunken);
+}
+
+.cp-v9-verify-ok {
+  border-color: rgba(31, 132, 90, 0.35);
+  background-color: var(--cp-success-bg);
+  color: var(--cp-success-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cp-v9-verify-fail {
+  border-color: rgba(220, 38, 38, 0.35);
+  background-color: var(--cp-danger-bg);
+  color: var(--cp-danger-text);
+  font-size: 13px;
+  font-weight: 600;
+}

@@ -2,6 +2,7 @@
 export { handler as panelHandler } from './server/resolver.mjs';
 export { projectHandler } from './server/projectResolver.mjs';
 export { workflowValidatorHandler } from './server/workflowValidator.mjs';
+export { eventPulseHandler } from './server/eventTrigger.mjs';
 export {
   confluenceHandler,
   confluenceBylinePropsHandler,
@@ -11,5 +12,6 @@ export {
   checkContextCheckpoint as mcpCheckHandler,
   listProjectCheckpoints as mcpListProjectHandler,
   getHandoffReceipt as mcpReceiptHandler,
+  verifyHandoffReceipt as mcpVerifyReceiptHandler,
   checkContextCheckpoint as mcpHandler,
 } from './server/mcp.mjs';

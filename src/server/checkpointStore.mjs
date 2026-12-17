@@ -134,6 +134,25 @@ export function buildConfluenceIndexKey({ installScope, accountId, pageId }) {
   return `cpc:v2:${digest}`;
 }
 
+export function buildEventPulseKey({ installScope, sourceKind, sourceId }) {
+  if (typeof installScope !== 'string' || installScope.trim().length < 2) {
+    throw new StoreSecurityError(REASON_CODES.UNTRUSTED_CONTEXT, 'Invalid installScope');
+  }
+  const cleanKind = sourceKind === 'confluence' ? 'confluence' : sourceKind === 'jira' ? 'jira' : '';
+  if (!cleanKind) {
+    throw new StoreSecurityError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid pulse sourceKind');
+  }
+  const cleanId = String(sourceId || '').trim();
+  if (!isValidIssueId(cleanId)) {
+    throw new StoreSecurityError(REASON_CODES.INCOMPLETE_CONTEXT, 'Invalid numeric pulse sourceId');
+  }
+  const scope = canonicalizeInstallScope(installScope);
+  const digest = createHash('sha256')
+    .update(`cppulse:v1|${scope}|${cleanKind}|${cleanId}`, 'utf8')
+    .digest('hex');
+  return `cppulse:v1:${digest}`;
+}
+
 async function resolveDefaultKvs() {
   const mod = await import('@forge/kvs');
   return mod.kvs || mod.default?.kvs || mod.default;
@@ -434,6 +453,77 @@ export function createCheckpointStore({
       }
 
       return { deleted: true, slot: cleanSlot };
+    },
+
+    async recordPlatformEventPulse({
+      installScope,
+      sourceKind,
+      sourceId,
+      versionNumber = null,
+      eventAt = null,
+    }) {
+      const key = buildEventPulseKey({ installScope, sourceKind, sourceId });
+      const client = await getClient();
+      const prev = await client.get(key);
+      const safeAt =
+        typeof eventAt === 'string' && Number.isFinite(Date.parse(eventAt))
+          ? eventAt
+          : new Date(now()).toISOString();
+      const prevCount =
+        prev && typeof prev.eventCount === 'number' && Number.isFinite(prev.eventCount)
+          ? prev.eventCount
+          : 0;
+      const nextPulse = {
+        schema: 1,
+        sourceKind: sourceKind === 'confluence' ? 'confluence' : 'jira',
+        lastEventAt: safeAt,
+        eventCount: prevCount + 1,
+        ...(Number.isInteger(versionNumber) && versionNumber > 0 ? { versionNumber } : {}),
+      };
+      await client.set(key, nextPulse);
+      return nextPulse;
+    },
+
+    async getPlatformEventPulses({ installScope, targets = [] }) {
+      if (
+        typeof installScope !== 'string' ||
+        installScope.trim().length < 2 ||
+        !Array.isArray(targets) ||
+        targets.length === 0
+      ) {
+        return [];
+      }
+      const client = await getClient();
+      const dedup = new Map();
+      for (const t of targets) {
+        if (!t) continue;
+        const kind = t.sourceKind === 'confluence' ? 'confluence' : t.sourceKind === 'jira' ? 'jira' : '';
+        const sid = String(t.sourceId || '').trim();
+        if (!kind || !isValidIssueId(sid)) continue;
+        dedup.set(`${kind}:${sid}`, { sourceKind: kind, sourceId: sid });
+      }
+      const uniqueTargets = Array.from(dedup.values()).slice(0, 32);
+      const pulses = await Promise.all(
+        uniqueTargets.map(async (target) => {
+          const key = buildEventPulseKey({
+            installScope,
+            sourceKind: target.sourceKind,
+            sourceId: target.sourceId,
+          });
+          const rec = await client.get(key);
+          if (!rec || rec.schema !== 1 || typeof rec.lastEventAt !== 'string') {
+            return null;
+          }
+          return {
+            sourceKind: target.sourceKind,
+            sourceId: target.sourceId,
+            lastEventAt: rec.lastEventAt,
+            eventCount: Number.isFinite(rec.eventCount) ? rec.eventCount : 1,
+            ...(Number.isInteger(rec.versionNumber) ? { versionNumber: rec.versionNumber } : {}),
+          };
+        })
+      );
+      return pulses.filter(Boolean);
     },
   };
 }

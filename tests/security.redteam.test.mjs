@@ -53,6 +53,7 @@ test('Red-Team Audit 2: Zero raw external network egress (fetch/http/https/XMLHt
     ...walkFiles(path.join(rootDir, 'src'), ['.js', '.mjs']),
     ...walkFiles(path.join(rootDir, 'static', 'issue-panel', 'src'), ['.js', '.jsx']),
     ...walkFiles(path.join(rootDir, 'static', 'project-radar', 'src'), ['.js', '.jsx']),
+    ...walkFiles(path.join(rootDir, 'static', 'confluence-byline', 'src'), ['.js', '.jsx']),
   ];
 
   for (const file of codeFiles) {
@@ -76,6 +77,7 @@ test('Red-Team Audit 3: Zero DOM XSS sinks (dangerouslySetInnerHTML / innerHTML)
   const uiFiles = [
     ...walkFiles(path.join(rootDir, 'static', 'issue-panel', 'src'), ['.js', '.jsx']),
     ...walkFiles(path.join(rootDir, 'static', 'project-radar', 'src'), ['.js', '.jsx']),
+    ...walkFiles(path.join(rootDir, 'static', 'confluence-byline', 'src'), ['.js', '.jsx']),
   ];
   assert.ok(uiFiles.length >= 4);
   for (const file of uiFiles) {
@@ -121,7 +123,12 @@ test('Red-Team Audit 5: Manifest enforces strict least-privilege read-only produ
   assert.ok(typed);
 
   const scopes = [...(typed.permissions?.scopes || [])].sort();
-  assert.deepEqual(scopes, ['read:jira-work', 'read:page:confluence', 'storage:app']);
+  assert.deepEqual(scopes, [
+    'read:confluence-content.summary',
+    'read:jira-work',
+    'read:page:confluence',
+    'storage:app',
+  ]);
   assert.equal(typed.permissions?.external, undefined, 'Zero external egress permissions allowed');
   assert.equal(typed.remotes, undefined, 'Zero remote backend servers allowed');
 });
