@@ -91,7 +91,7 @@ export default function ConfluenceApp({
   return (
     <div className="cp-v7-shell" aria-busy={busy}>
       <header className="cp-v7-header">
-        <div className="cp-v7-brand">
+        <div className="cp-v7-brand cp-v7-brand-baseline">
           <h1 className="cp-v7-h1">Spec Lock Radar</h1>
           {impact?.pageId && <span className="cp-v7-meta-line">Page #{impact.pageId}</span>}
         </div>
@@ -119,14 +119,16 @@ export default function ConfluenceApp({
         <>
           <section className={heroBannerClass} role="status" aria-live="polite">
             <div className="cp-v7-hero-copy">
-              <h2 className="cp-v7-hero-title">{heroTitle}</h2>
+              <div className="cp-v7-hero-title-row">
+                <h2 className="cp-v7-hero-title">{heroTitle}</h2>
+                {summary.workflowGatesBlockedCount > 0 && (
+                  <span className="cp-lozenge cp-lozenge-changed">
+                    {summary.workflowGatesBlockedCount} Jira gate{summary.workflowGatesBlockedCount === 1 ? '' : 's'} paused
+                  </span>
+                )}
+              </div>
               <p className="cp-v7-hero-sub">{heroSub}</p>
             </div>
-            {summary.workflowGatesBlockedCount > 0 && (
-              <span className="cp-lozenge cp-lozenge-changed">
-                {summary.workflowGatesBlockedCount} Jira gate{summary.workflowGatesBlockedCount === 1 ? '' : 's'} paused
-              </span>
-            )}
           </section>
 
           {items.length > 0 && (

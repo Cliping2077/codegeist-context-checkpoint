@@ -63,7 +63,7 @@ function FreshnessDonut({ percent = 0, hasDrift = false, hasUnknown = false }) {
         strokeDasharray={`${dash.toFixed(1)} ${circ.toFixed(1)}`}
         transform="rotate(-90 28 28)"
       />
-      <text x="28" y="29" className="cp-ring-label">
+      <text x="28" y="28" className="cp-ring-label">
         {safePct}%
       </text>
     </svg>

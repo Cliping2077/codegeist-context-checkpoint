@@ -1021,6 +1021,11 @@ body {
   padding: 4px 12px;
 }
 
+.cp-v7-shell .cp-ring-wrap {
+  width: 64px;
+  height: 64px;
+}
+
 .cp-v7-shell .cp-ring-svg {
   width: 64px;
   height: 64px;
@@ -1044,6 +1049,10 @@ body {
   align-items: center;
   gap: 12px;
   min-width: 0;
+}
+
+.cp-v7-brand-baseline {
+  align-items: baseline;
 }
 
 .cp-v7-h1 {
@@ -1196,6 +1205,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-right: -10px;
 }
 
 .cp-v7-hero-left {
@@ -1322,7 +1332,7 @@ body {
   color: var(--cp-text);
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
 }
 
@@ -1356,7 +1366,7 @@ body {
   font-weight: 600;
   color: var(--cp-text-subtle);
   cursor: pointer;
-  padding: 8px 4px;
+  padding: 8px 0;
   list-style: none;
 }
 
