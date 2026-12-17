@@ -1,4 +1,4 @@
-# Context Checkpoint (v6.0) — Codegeist 2026
+# Context Checkpoint (v8.1) — Codegeist 2026
 
 ![Tests: 60/60 Passing](https://img.shields.io/badge/Tests-60%2F60_Passing-1F845A)
 ![Benchmark: 36/36 Exact](https://img.shields.io/badge/Benchmark-36%2F36_Exact_Match-0C66E4)
@@ -6,18 +6,28 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-44546F)
 [![Product Site](https://img.shields.io/badge/Live_Product_Site-GitHub_Pages-111827)](https://cliping2077.github.io/codegeist-context-checkpoint/)
 
-> **Bidirectional Jira ↔ Confluence cryptographic drift guard for AI coding agents, workflow transitions, and offline CI pipelines.**  
-> 7 native Atlassian Forge modules: Interactive Jira Issue Cockpit (`jira:issuePanel`), Project Context Drift Radar (`jira:projectPage`), **Bidirectional Confluence Spec Lock Byline (`confluence:contentBylineItem` + dynamic live lock counter)**, Native Jira Workflow Transition Gate (`jira:workflowValidator`), 4-tool Atlassian MCP server (`rovo:mcp`), Native Rovo Skill (`rovo:skill`) + Open-Source `SKILL.md` Pack, and Assignable Context Sentinel Agent (`rovo:agent`) — built 100% on **Atlassian Forge** (`Runs on Atlassian` eligible, zero external egress, read-only scopes, zero runtime LLM cost).
+> **Zero-trust cryptographic Jira ↔ Confluence drift guard for AI coding agents, workflow transitions, and offline CI pipelines.**  
+> 7 native Atlassian Forge modules (`development v2.11.0` & `production v2.10.0`, both **`Runs on Atlassian`** eligible): Human-First Jira Issue Cockpit (`jira:issuePanel`), Project Context Drift Radar (`jira:projectPage`), **Bidirectional Confluence Spec Lock Byline (`confluence:contentBylineItem` + dynamic live lock counter)**, Native Jira Workflow Transition Gate (`jira:workflowValidator`), 4-tool Atlassian MCP server (`rovo:mcp`), Native Rovo Skill (`rovo:skill`) + Open-Source `SKILL.md` Pack, and Assignable Context Sentinel Agent (`rovo:agent`) — with **zero external egress, zero stored confidential prose, read-only scopes, and zero runtime LLM cost**.
+
+![Context Checkpoint v8.1 — Jira Issue Cockpit with 3-Way Drift & One-Click Copy Recovery Delta](docs/assets/jira-cockpit-drift-v8.png)
+
+| Bidirectional Confluence Spec Lock Radar | Live Atlassian Cloud Physical Workflow Gate Block |
+|---|---|
+| ![Confluence Spec Lock Radar](docs/assets/confluence-spec-lock-v8.png) | ![Live Jira Cloud Workflow Gate Block](docs/assets/live-jira-workflow-gate.png) |
 
 ---
 
-## Why Context Checkpoint Exists
+## Why Zero-Trust Cryptographic Guardrails Beat LLM Drift Checkers
 
-Modern engineering teams hand Jira tasks off to AI coding agents (Claude Code, Cursor, Codex, Copilot, Rovo Dev). While the agent is writing code:
-1. A product manager updates **Section 2 ("Acceptance Criteria")** of the Jira description or publishes **version 2+** of the linked **Confluence Architecture PRD**;
-2. A database engineer **reopens an upstream blocking Jira issue** (`Done → In Progress`) or cancels the **Parent Epic**.
+Most context-drift tools either poll `issue.updated` (noisy on harmless edits, blind to Confluence/blocker changes) or feed confidential specs into an LLM and cache prose in app storage (non-deterministic, hallucination-prone, and blocked by enterprise security reviews). **Context Checkpoint** replaces guesswork with mathematical proof:
 
-Checking `issue.updated` causes false alarms on harmless label/comment edits while remaining **100% blind** when a linked blocker reopens or a linked Confluence specification changes. Asking an LLM *"is my context still valid?"* invites hallucination. **Context Checkpoint** replaces guesswork with deterministic SHA-256 Merkle evidence, fail-closed `asUser()` permission safety, and 5-layer workflow enforcement.
+| Capability | `issue.updated` Polling | LLM-Prompt Drift Checkers | **Context Checkpoint v8.1** |
+|---|---|---|---|
+| **Determinism & Hallucination Risk** | High false positives; misses Confluence/blockers | Non-deterministic LLM prose judgments | **100% deterministic SHA-256 ADF AST + Binary Merkle Tree (`0` runtime LLM calls)** |
+| **Confidential Prose Stored in App** | None | Often caches Jira/Confluence text | **Zero bytes of plaintext ever stored in Forge KVS** (owner-hashed digests only) |
+| **Revoked Permission Safety (`403/404`)** | Blind or silent skip | Silent skip / false green | **Proven Fail-Closed `CANNOT_VERIFY` (`12/12`, `0` unsafe greens, `0` ID leakage)** |
+| **Hard Enforcement** | Passive warning | Chat suggestion / banner | **Physical `jira:workflowValidator` block (`0` write scopes) + Offline Git/CI Merkle Gate (`0` Jira tokens in CI)** |
+| **Bidirectional Recovery Loop** | One-way Jira only | Manual re-prompting | **Confluence `Blast-Radius Alert` Byline + One-Click `Copy Recovery Delta` for Claude Code / Cursor** |
 
 ---
 
@@ -31,7 +41,7 @@ flowchart LR
     KVS[("Forge KVS (Owner-Hashed SHA-256 Fingerprints, Zero Plaintext)")]
   end
 
-  subgraph ForgeApp["Context Checkpoint v5.0 (Forge nodejs24.x — Zero External Egress)"]
+  subgraph ForgeApp["Context Checkpoint v8.1 (Forge nodejs24.x — Zero External Egress)"]
     Core["Deterministic Canonical JSON + Structural ADF Profiler + Binary Merkle Tree"]
     Panel["jira:issuePanel — Flagship Cockpit, ADF Heatmap & Curved SVG Topology"]
     Byline["confluence:contentBylineItem — Bidirectional Spec Lock Radar"]
@@ -63,7 +73,7 @@ flowchart LR
 
 | Forge Module | Key | Capability |
 |---|---|---|
-| `jira:issuePanel` | `context-checkpoint-panel` | Flagship 4-tab cockpit with Radial Integrity Ring, ADF Section Heatmap, Click-to-Inspect Curved Bezier SVG Topology, Visual Binary Merkle Tree Diagram, & up to 5 named slots (`default`, `coding-agent`, `pre-pr`, `qa-handoff`) — **works 100% deterministically even on Rovo-disabled sandboxes** |
+| `jira:issuePanel` | `context-checkpoint-panel` | Bold human-first 3-view cockpit (`Overview`, `Graph`, `Proof & CI`) with Radial Integrity Ring, ADF section diffing, Click-to-Inspect Curved Bezier SVG Topology, Visual Binary Merkle Tree Diagram, one-click `Copy Recovery Delta`, & up to 5 named slots (`default`, `coding-agent`, `pre-pr`, `qa-handoff`) — **works 100% deterministically even on Rovo-disabled sandboxes** |
 | `jira:projectPage` | `context-drift-radar-page` | Project-wide **Context Drift Radar** with Freshness Donut Gauge, live search & filter pills, JQL untracked-issue discovery, one-click batch baseline capture, parallel `asUser()` sweeps, and Sprint Readiness Markdown export |
 | `confluence:contentBylineItem` | `context-checkpoint-confluence-byline` | **Bidirectional Confluence Spec Lock Radar**: live `dynamicProperties` badge directly beneath the Confluence page title warning PMs/architects how many active Jira coding-agent baselines are locked to this PRD version (`v1 -> v2` drift & blocked transition alerts) |
 | `jira:workflowValidator` | `context-checkpoint-workflow-gate` | **Native Jira Workflow Transition Gate** (`company-managed` & `team-managed`) blocking transitions when active checkpoints exhibit `REVIEW_REQUIRED` drift, `CANNOT_VERIFY`, or `NO_CHECKPOINT` — using **zero write scopes and zero `asApp()` escalation** |
@@ -103,7 +113,7 @@ npm run benchmark
 |---|---|---|---|---|
 | Static Handoff Snapshot *(no re-check)* | `12 / 36` | `0.0%` | `0.0%` | `0 / 12` |
 | `issue.updated` Timestamp Heuristic | `16 / 36` | `73.3%` | `45.8%` | `1 / 12` |
-| **Context Checkpoint v5.0** | **`36 / 36`** | **`100.0%`** | **`100.0%`** | **`12 / 12` (`0` unsafe green)** |
+| **Context Checkpoint v8.1** | **`36 / 36`** | **`100.0%`** | **`100.0%`** | **`12 / 12` (`0` unsafe green)** |
 
 ---
 

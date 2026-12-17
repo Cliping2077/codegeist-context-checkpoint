@@ -215,6 +215,53 @@
     .code-section {
       padding: 84px 24px;
     }
+    .showcase-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      gap: 24px;
+      margin-top: 32px;
+    }
+    .shot-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.08);
+    }
+    .shot-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .shot-cap {
+      padding: 16px 20px;
+      font-size: 14px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+    .shot-cap strong { color: var(--text); }
+    .cmp-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 28px;
+      font-size: 14.5px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .cmp-table th, .cmp-table td {
+      padding: 14px 18px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    .cmp-table th {
+      font-weight: 700;
+      color: var(--text);
+      background: var(--bg-alt);
+    }
+    .cmp-table td { color: var(--muted); }
+    .cmp-table td.win { color: var(--text); font-weight: 600; }
     pre {
       background: #0d1117;
       color: #e6edf3;
@@ -292,6 +339,31 @@
       </div>
     </section>
 
+    <section class="code-section" id="showcase">
+      <div class="container">
+        <h2>Designed for humans. Proven by cryptography.</h2>
+        <p class="section-sub">High-contrast Atlassian Forge panels, floating Confluence Spec Lock popups, live workflow enforcement, and native Obsidian dark mode.</p>
+        <div class="showcase-grid">
+          <div class="shot-card">
+            <img src="assets/jira-cockpit-drift-v8.png" alt="Context Checkpoint v8.1 Jira Issue Cockpit showing 3-way drift and Copy Recovery Delta" />
+            <div class="shot-cap"><strong>Jira Issue Cockpit</strong> &middot; Pinpoints drifted Jira sections, reopened blockers, and Confluence updates with one-click <code>Copy Recovery Delta</code>.</div>
+          </div>
+          <div class="shot-card">
+            <img src="assets/confluence-spec-lock-v8.png" alt="Bidirectional Confluence Spec Lock Radar showing Blast-Radius Alert" />
+            <div class="shot-cap"><strong>Confluence Spec Lock Radar</strong> &middot; Live Blast-Radius Alert warning PMs which Jira coding agents and workflow gates are impacted by spec edits.</div>
+          </div>
+          <div class="shot-card">
+            <img src="assets/live-jira-workflow-gate.png" alt="Live Atlassian Cloud Jira physically blocking CHK-2 transition on Confluence drift" />
+            <div class="shot-cap"><strong>Hard Workflow Enforcement</strong> &middot; Live Jira Cloud physically blocking a drifted transition with a cryptographic <code>CCP-V3</code> receipt (zero write scopes).</div>
+          </div>
+          <div class="shot-card">
+            <img src="assets/project-drift-radar-dark-v8.png" alt="Dark Mode Project Context Drift Radar with fail-closed security" />
+            <div class="shot-cap"><strong>Project Context Drift Radar</strong> &middot; Native Atlassian Dark Mode sweeping entire projects in parallel with fail-closed permission redaction.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="band" id="modules">
       <div class="container">
         <h2>Engineered for Atlassian&rsquo;s System of Work.</h2>
@@ -332,6 +404,44 @@
     </section>
 
     <section class="code-section" id="cli">
+      <div class="container">
+        <h2>Why zero-trust cryptography beats LLM drift checkers.</h2>
+        <p class="section-sub">Zero runtime LLM hallucination, zero cached confidential text, and physical enforcement from Jira to Git CI.</p>
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>LLM-Prompt Drift Checkers</th>
+              <th>Context Checkpoint v8.1</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Verification Engine</td>
+              <td>Probabilistic LLM summaries (costly, non-deterministic)</td>
+              <td class="win">Deterministic SHA-256 ADF AST + Binary Merkle Tree (0 runtime LLM calls)</td>
+            </tr>
+            <tr>
+              <td>Data Privacy in Forge KVS</td>
+              <td>Caches confidential Jira/Confluence text</td>
+              <td class="win">Zero confidential prose stored &middot; Owner-hashed SHA-256 digests only</td>
+            </tr>
+            <tr>
+              <td>Revoked Permissions (403/404)</td>
+              <td>Silent skip or false green</td>
+              <td class="win">Proven fail-closed CANNOT_VERIFY (12/12, 0 unsafe greens, 0 ID leaks)</td>
+            </tr>
+            <tr>
+              <td>Enforcement &amp; CI Proof</td>
+              <td>Passive UI badge or chat tip</td>
+              <td class="win">Hard Jira Workflow Validator (0 write scopes) + Offline CI Merkle CLI (0 Jira tokens)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="band">
       <div class="container">
         <h2>Cryptographic proof from Jira all the way to merge.</h2>
         <p class="section-sub">Connect any external coding agent in one command and enforce tamper-evident PR receipts completely offline.</p>
