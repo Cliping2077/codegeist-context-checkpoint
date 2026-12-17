@@ -18,6 +18,7 @@ import { extractTrustedMcpPrincipal } from '../src/server/mcp.mjs';
 import { extractTrustedPanelContext } from '../src/server/resolver.mjs';
 import { extractTrustedProjectContext } from '../src/server/projectResolver.mjs';
 import { extractTrustedValidatorContext } from '../src/server/workflowValidator.mjs';
+import { buildAgentRecoveryDeltaBrief } from '../src/core/receipt.mjs';
 import { createCheckpointService } from '../src/server/service.mjs';
 import {
   extractTrustedConfluenceContext,
@@ -341,4 +342,77 @@ test('v5.0 ConfluenceApp & upgraded Issue/Radar Flagship UIs pass strict CSP (ze
   assert.ok(html.includes('Webhook Retry Policy'));
   assert.ok(!html.includes('style='), 'ConfluenceApp must contain zero inline styles');
   assert.ok(!html.includes('<script>alert'), 'XSS payload must be safely escaped');
+});
+
+test('v6.0 buildAgentRecoveryDeltaBrief generates incremental agent re-alignment contract on drift and stays null when fresh', () => {
+  const freshBrief = buildAgentRecoveryDeltaBrief({
+    issueKey: 'CHK-2',
+    slot: 'coding-agent',
+    report: { status: 'UNCHANGED', changes: [] },
+  });
+  assert.equal(freshBrief, null);
+
+  const driftBrief = buildAgentRecoveryDeltaBrief({
+    issueKey: 'CHK-2',
+    slot: 'coding-agent',
+    report: {
+      status: 'REVIEW_REQUIRED',
+      structuralDiff: {
+        sectionDiffs: [{ changeType: 'section_body_modified', liveHeading: 'Acceptance Criteria' }],
+        facetChanges: [{ facet: 'checklist', label: 'Task checklist modified (2/3 done)' }],
+      },
+      changes: [
+        { kind: 'dependency', field: 'status', sourceKey: 'CHK-1' },
+        { kind: 'confluence', field: 'version', sourceId: '4227350', sourceKey: 'Confluence: Invoice Export Architecture PRD', detail: 'v3 -> v4' },
+      ],
+    },
+    baselineMerkle: { merkleRoot: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+    currentMerkle: { merkleRoot: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' },
+  });
+  assert.match(driftBrief, /Incremental Recovery Delta \(CHK-2\)/);
+  assert.match(driftBrief, /Acceptance Criteria/);
+  assert.match(driftBrief, /CHK-1/);
+  assert.match(driftBrief, /v3 -> v4/);
+});
+
+test('v6.0 Upgraded Apple/Linear App.jsx renders Copy Recovery Delta on drift, hides raw hashes by default, and stays strict-CSP safe', async () => {
+  const App = await loadJsxComponent(path.join(ROOT, 'static', 'issue-panel', 'src', 'App.jsx'));
+  const dummyBridge = {
+    invoke: async () => ({ ok: true }),
+    view: { theme: { enable: async () => {} } },
+    router: { open: async () => {} },
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(App, {
+      bridge: dummyBridge,
+      initialIssueKey: 'CHK-2',
+      initialReport: {
+        status: 'REVIEW_REQUIRED',
+        slot: 'coding-agent',
+        checkedAt: '2026-12-17T00:00:00.000Z',
+        checkpointAt: '2026-12-16T23:00:00.000Z',
+        recommendation: 'Review the drifted sections before continuing.',
+        scope: { anchorId: '10002', anchorKey: 'CHK-2', adfSectionCount: 2, readableBlockingCount: 1, readableConfluenceCount: 1 },
+        changes: [{ kind: 'confluence', field: 'version', sourceId: '4227350', detail: 'v3 -> v4' }],
+        reasonCodes: [],
+        artifacts: { recoveryDeltaBrief: '# Incremental Recovery Delta (CHK-2)' },
+        liveView: {
+          anchor: {
+            id: '10002',
+            key: 'CHK-2',
+            summary: 'Implement batch invoice CSV export worker',
+            adfSections: [{ ordinal: 0, level: 2, headingText: 'Acceptance Criteria' }],
+            capturedSummaryFingerprint: 'abcdef123456',
+            currentSummaryFingerprint: 'abcdef123456',
+          },
+          dependencies: [],
+          confluencePages: [{ id: '4227350', title: 'Invoice Export Architecture PRD', versionNumber: 4, changedBadges: ['v3 -> v4'] }],
+        },
+      },
+    })
+  );
+  assert.match(html, /Copy Recovery Delta/);
+  assert.match(html, /Workflow Gate: Blocked/);
+  assert.equal(html.includes('SHA-256: abcdef123456'), false, 'Raw hashes must be hidden by default for clean UI');
+  assert.equal(html.includes('style='), false, 'App.jsx must maintain strict CSP zero inline style=');
 });

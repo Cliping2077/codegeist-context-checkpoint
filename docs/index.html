@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Context Checkpoint — Cryptographic Context Guard for Atlassian Forge, Rovo &amp; Coding Agents</title>
+  <meta name="description" content="Deterministic Jira &amp; Confluence AST drift guard, native Workflow Validator, Confluence Spec Lock Byline, 4-tool Rovo MCP server, and offline CI Merkle proof verifier — built 100% on Atlassian Forge." />
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-alt: #f5f5f7;
+      --surface: #ffffff;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --border: rgba(0, 0, 0, 0.08);
+      --brand: #0066cc;
+      --brand-hover: #0055b3;
+      --emerald: #1f845a;
+      --amber: #d97706;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #000000;
+        --bg-alt: #111317;
+        --surface: #16191f;
+        --text: #f5f5f7;
+        --muted: #a1a1a6;
+        --border: rgba(255, 255, 255, 0.10);
+        --brand: #2997ff;
+        --brand-hover: #52abff;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: saturate(180%) blur(20px);
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+      text-decoration: none;
+      color: var(--text);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+    }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.15s ease;
+    }
+    .nav-links a:hover { color: var(--text); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 22px;
+      border-radius: 999px;
+      font-size: 15px;
+      font-weight: 500;
+      text-decoration: none;
+      transition: transform 0.15s ease, opacity 0.15s ease, background 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: var(--brand);
+      color: #ffffff;
+    }
+    .btn-secondary {
+      background: var(--bg-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .hero {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 96px 24px 72px;
+      text-align: center;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--brand);
+      margin-bottom: 20px;
+    }
+    h1 {
+      font-size: clamp(40px, 6.2vw, 68px);
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 1.06;
+      margin-bottom: 24px;
+    }
+    .lead {
+      font-size: clamp(18px, 2.2vw, 22px);
+      color: var(--muted);
+      max-width: 720px;
+      margin: 0 auto 36px;
+      font-weight: 400;
+      line-height: 1.48;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 56px;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 16px;
+      max-width: 920px;
+      margin: 0 auto;
+    }
+    .metric {
+      background: var(--bg-alt);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px 20px;
+      text-align: left;
+    }
+    .metric-val {
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin-bottom: 4px;
+    }
+    .metric-lbl {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    section.band {
+      background: var(--bg-alt);
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      padding: 84px 24px;
+    }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+    }
+    h2 {
+      font-size: clamp(28px, 4vw, 42px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin-bottom: 14px;
+    }
+    .section-sub {
+      font-size: 18px;
+      color: var(--muted);
+      max-width: 660px;
+      margin-bottom: 44px;
+    }
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--brand);
+    }
+    .card h3 {
+      font-size: 19px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .card p {
+      font-size: 14.5px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .code-section {
+      padding: 84px 24px;
+    }
+    pre {
+      background: #0d1117;
+      color: #e6edf3;
+      border-radius: 16px;
+      padding: 24px 28px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13.5px;
+      line-height: 1.7;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    .c-muted { color: #8b949e; }
+    .c-blue { color: #79c0ff; }
+    .c-red { color: #ff7b72; }
+    .c-green { color: #56d364; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 40px 24px;
+      text-align: center;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    footer a { color: var(--brand); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="nav-inner">
+      <a class="brand" href="#">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2L20 5.5V11.8C20 16.9 16.6 20.9 12 22C7.4 20.9 4 16.9 4 11.8V5.5L12 2Z" fill="#0C66E4"/>
+          <path d="M8.5 12.2L10.8 14.5L15.8 9.5" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        Context Checkpoint
+      </a>
+      <div class="nav-links">
+        <a href="#modules">7 Forge Modules</a>
+        <a href="#cli">Offline CI Gate</a>
+        <a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/SECURITY.md">Security</a>
+        <a href="https://github.com/Cliping2077/codegeist-context-checkpoint">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main>
+    <section class="hero">
+      <div class="eyebrow">Atlassian Codegeist 2026 &middot; Runs on Atlassian</div>
+      <h1>One cryptographic truth.<br/>Across Jira, Confluence, and every coding agent.</h1>
+      <p class="lead">
+        When an AI coding agent starts implementing a Jira issue, the team doesn&rsquo;t freeze.
+        Context Checkpoint locks connected requirements, blockers, and Confluence PRDs into SHA-256 Merkle proofs&mdash;enforced inside Jira workflows, Confluence bylines, Rovo MCP, and offline CI.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/Cliping2077/codegeist-context-checkpoint">View Source on GitHub</a>
+        <a class="btn btn-secondary" href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/DEVPOST_SUBMISSION_READY.md">Judge Install &amp; Walkthrough</a>
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <div class="metric-val">7 Modules</div>
+          <div class="metric-lbl">Jira, Confluence, Workflow Gate, Rovo Agent, Skill &amp; MCP</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">Zero Egress</div>
+          <div class="metric-lbl">100% Forge native &middot; Strict <code>asUser()</code> &middot; Zero stored prose</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">60 / 60</div>
+          <div class="metric-lbl">Automated unit, ACL, CSP, AST &amp; red-team security tests</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">36 / 36</div>
+          <div class="metric-lbl">100% precision &amp; recall &middot; 0 unsafe green verdicts</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="modules">
+      <div class="container">
+        <h2>Engineered for Atlassian&rsquo;s System of Work.</h2>
+        <p class="section-sub">Seven native Forge modules sharing one canonical, owner-isolated SHA-256 state partition&mdash;with zero write scopes and zero LLM hallucination.</p>
+        <div class="bento">
+          <div class="card">
+            <span class="tag">jira:issuePanel</span>
+            <h3>Flagship Issue Cockpit &amp; Recovery Delta</h3>
+            <p>Locks Jira ADF sections, blockers, hierarchy, and linked Confluence specs. Pinpoints exact drifted headings and generates a one-click incremental Recovery Delta Brief for Claude Code or Cursor.</p>
+          </div>
+          <div class="card">
+            <span class="tag">confluence:contentBylineItem</span>
+            <h3>Bidirectional Confluence Spec Lock</h3>
+            <p>Displays active Jira coding-agent locks directly beneath the Confluence page title. Publishing a spec edit flips the byline live to warn PMs which downstream Jira gates are now held.</p>
+          </div>
+          <div class="card">
+            <span class="tag">jira:workflowValidator</span>
+            <h3>Native Jira Workflow Drift Gate</h3>
+            <p>Attaches to any Jira workflow transition with zero write scopes. Physically blocks moving work items whose connected Jira or Confluence context drifted or failed closed.</p>
+          </div>
+          <div class="card">
+            <span class="tag">rovo:mcp + rovo:skill + rovo:agent</span>
+            <h3>Context Sentinel &amp; Open-Source SKILL.md</h3>
+            <p>4 deterministic Atlassian MCP v2 tools paired with a native Forge Rovo Skill and assignable Context Sentinel agent&mdash;portable straight into Claude Code and Cursor.</p>
+          </div>
+          <div class="card">
+            <span class="tag">jira:projectPage</span>
+            <h3>Project Context Drift Radar</h3>
+            <p>Sweeps entire projects in parallel with native Atlassian dark mode, freshness donut gauges, JQL discovery, batch capture, and fail-closed permission redaction.</p>
+          </div>
+          <div class="card">
+            <span class="tag">cli/verify-receipt.mjs</span>
+            <h3>Zero-Dependency Offline CI Merkle Gate</h3>
+            <p>Verifies embedded <code>ccp-receipt-v3</code> SHA-256 Merkle inclusion proofs in GitHub Actions or Bitbucket Pipelines completely offline&mdash;zero Jira credentials required in CI.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="code-section" id="cli">
+      <div class="container">
+        <h2>Cryptographic proof from Jira all the way to merge.</h2>
+        <p class="section-sub">Connect any external coding agent in one command and enforce tamper-evident PR receipts completely offline.</p>
+        <pre><span class="c-muted"># 1. Connect Claude Code / Cursor to Atlassian MCP v2</span>
+<span class="c-blue">$ claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp</span>
+
+<span class="c-muted"># 2. Offline CI Merkle verification blocks drifted PRs (Exit 1)</span>
+<span class="c-blue">$ node cli/verify-receipt.mjs pr_drifted.md</span>
+<span class="c-red">[Context Checkpoint CI Gate FAILED] CONTEXT_NOT_FRESH: Receipt status is "REVIEW_REQUIRED"</span>
+
+<span class="c-muted"># 3. Passes cleanly once agent reconciles delta &amp; refreshes baseline (Exit 0)</span>
+<span class="c-blue">$ node cli/verify-receipt.mjs pr_fresh.md</span>
+<span class="c-green">[Context Checkpoint CI Gate PASSED] CHK-2 (slot=coding-agent) &middot; Receipt CCP-V3-BCF109A8A3D6 &middot; 3 Merkle leaves verified.</span></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    Built 100% on Atlassian Forge &middot; MIT Licensed &middot;
+    <a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/PRIVACY.md">Privacy Policy</a> &middot;
+    <a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/SECURITY.md">Security Architecture</a>
+  </footer>
+</body>
+</html>

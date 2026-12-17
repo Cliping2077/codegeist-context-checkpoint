@@ -19,6 +19,7 @@ import {
   buildSnapshotMerkleData,
   buildAgentHandoffPrompt,
   buildPrVerificationReceipt,
+  buildAgentRecoveryDeltaBrief,
 } from '../core/receipt.mjs';
 import {
   createCheckpointStore,
@@ -278,6 +279,13 @@ function enrichReport({
       receiptId: baselineMerkle?.receiptId || currentMerkle?.receiptId,
     }),
     prReceipt: buildPrVerificationReceipt({
+      issueKey: liveView.anchor.key,
+      slot,
+      report,
+      baselineMerkle,
+      currentMerkle,
+    }),
+    recoveryDeltaBrief: buildAgentRecoveryDeltaBrief({
       issueKey: liveView.anchor.key,
       slot,
       report,

@@ -1,4 +1,10 @@
-# Context Checkpoint (v5.0) — Codegeist 2026
+# Context Checkpoint (v6.0) — Codegeist 2026
+
+![Tests: 60/60 Passing](https://img.shields.io/badge/Tests-60%2F60_Passing-1F845A)
+![Benchmark: 36/36 Exact](https://img.shields.io/badge/Benchmark-36%2F36_Exact_Match-0C66E4)
+![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC?logo=atlassian&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-44546F)
+[![Product Site](https://img.shields.io/badge/Live_Product_Site-GitHub_Pages-111827)](https://cliping2077.github.io/codegeist-context-checkpoint/)
 
 > **Bidirectional Jira ↔ Confluence cryptographic drift guard for AI coding agents, workflow transitions, and offline CI pipelines.**  
 > 7 native Atlassian Forge modules: Interactive Jira Issue Cockpit (`jira:issuePanel`), Project Context Drift Radar (`jira:projectPage`), **Bidirectional Confluence Spec Lock Byline (`confluence:contentBylineItem` + dynamic live lock counter)**, Native Jira Workflow Transition Gate (`jira:workflowValidator`), 4-tool Atlassian MCP server (`rovo:mcp`), Native Rovo Skill (`rovo:skill`) + Open-Source `SKILL.md` Pack, and Assignable Context Sentinel Agent (`rovo:agent`) — built 100% on **Atlassian Forge** (`Runs on Atlassian` eligible, zero external egress, read-only scopes, zero runtime LLM cost).
@@ -83,7 +89,7 @@ Connect external coding agents directly to Context Checkpoint's `rovo:mcp` tools
 
 ## Verification & 36-Scenario Cross-Product Benchmark
 
-Run the complete build, official `@forge/manifest` lint, **58 automated unit/contract/red-team/workflow/skill/Confluence/cross-module/UI tests**, and 36-scenario benchmark locally:
+Run the complete build, official `@forge/manifest` lint, **60 automated unit/contract/red-team/workflow/skill/Confluence/cross-module/Recovery-Delta/UI tests**, and 36-scenario benchmark locally:
 
 ```bash
 npm install

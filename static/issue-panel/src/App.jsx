@@ -571,6 +571,7 @@ export default function App({
   const [errorMsg, setErrorMsg] = useState(null);
   const [confirmMode, setConfirmMode] = useState(null);
   const [showDescriptions, setShowDescriptions] = useState(Boolean(initialReport));
+  const [showHashes, setShowHashes] = useState(false);
   const [copiedBanner, setCopiedBanner] = useState(null);
   const inFlightRef = useRef(false);
 
@@ -889,42 +890,73 @@ export default function App({
                 <IntegrityRing status={report.status} driftCount={report.changes?.length || 0} />
                 <div className="cp-verdict-main">
                   <div className="cp-banner-header">
-                    <span className={meta.lozengeClass}>{meta.label}</span>
-                    {report.reasonCodes?.length > 0 && (
-                      <span className="cp-hash">Reason: {report.reasonCodes.join(', ')}</span>
+                    <div className="cp-title-group">
+                      <span className={meta.lozengeClass}>{meta.label}</span>
+                      <span className="cp-verdict-title">
+                        {report.status === 'UNCHANGED'
+                          ? 'Connected context matches your baseline'
+                          : report.status === 'REVIEW_REQUIRED'
+                          ? `${report.changes?.length || 1} connected change${
+                              (report.changes?.length || 1) === 1 ? '' : 's'
+                            } detected`
+                          : report.status === 'CANNOT_VERIFY'
+                          ? 'Verification incomplete under your permissions'
+                          : 'Ready to lock connected context'}
+                      </span>
+                    </div>
+                    {report.status === 'REVIEW_REQUIRED' && report.artifacts?.recoveryDeltaBrief && (
+                      <button
+                        type="button"
+                        className="cp-btn cp-btn-delta"
+                        onClick={() =>
+                          handleCopyText(
+                            'Agent Recovery Delta Brief',
+                            report.artifacts.recoveryDeltaBrief
+                          )
+                        }
+                      >
+                        Copy Recovery Delta
+                      </button>
                     )}
                   </div>
                   <p className="cp-banner-text">{report.recommendation}</p>
-                  <div className="cp-tag-list">
-                    <span
-                      className={
-                        report.status === 'UNCHANGED'
-                          ? 'cp-lozenge cp-lozenge-same'
-                          : report.status === 'REVIEW_REQUIRED'
-                          ? 'cp-lozenge cp-lozenge-changed'
-                          : report.status === 'CANNOT_VERIFY'
-                          ? 'cp-lozenge cp-lozenge-unknown'
-                          : 'cp-lozenge cp-lozenge-none'
-                      }
-                    >
-                      Jira Workflow Gate: {report.status === 'UNCHANGED' ? 'Pass' : 'Blocked'}
+                  <div className="cp-signal-strip">
+                    <span className="cp-signal-item">
+                      <span
+                        className={
+                          report.status === 'UNCHANGED'
+                            ? 'cp-dot cp-dot-same'
+                            : report.status === 'REVIEW_REQUIRED'
+                            ? 'cp-dot cp-dot-changed'
+                            : report.status === 'CANNOT_VERIFY'
+                            ? 'cp-dot cp-dot-unknown'
+                            : 'cp-dot cp-dot-none'
+                        }
+                      />
+                      Workflow Gate: {report.status === 'UNCHANGED' ? 'Pass' : 'Blocked'}
                     </span>
-                    <span
-                      className={
-                        report.status === 'UNCHANGED'
-                          ? 'cp-lozenge cp-lozenge-same'
-                          : 'cp-lozenge cp-lozenge-none'
-                      }
-                    >
-                      CI Merkle Gate: {report.status === 'UNCHANGED' ? 'Verified' : 'Hold'}
-                    </span>
-                    <span className="cp-lozenge cp-lozenge-info">
-                      Rovo Skill + MCP v2: Active
+                    <span className="cp-signal-item">
+                      <span
+                        className={
+                          report.status === 'UNCHANGED'
+                            ? 'cp-dot cp-dot-same'
+                            : 'cp-dot cp-dot-none'
+                        }
+                      />
+                      CI Merkle Proof: {report.status === 'UNCHANGED' ? 'Verified' : 'Held'}
                     </span>
                     {liveConf.length > 0 && (
-                      <span className="cp-lozenge cp-lozenge-info">
-                        Confluence Lock: {liveConf.length} Spec(s)
+                      <span className="cp-signal-item">
+                        <span className="cp-dot cp-dot-info" />
+                        Confluence Spec Lock: {liveConf.length} Page{liveConf.length === 1 ? '' : 's'}
                       </span>
+                    )}
+                    <span className="cp-signal-item">
+                      <span className="cp-dot cp-dot-info" />
+                      Rovo &amp; MCP v2 Active
+                    </span>
+                    {report.reasonCodes?.length > 0 && (
+                      <span className="cp-hash">Reason: {report.reasonCodes.join(', ')}</span>
                     )}
                   </div>
                 </div>
@@ -972,13 +1004,22 @@ export default function App({
               <section className="cp-section" aria-label="Monitored context scope">
                 <div className="cp-section-header">
                   <span>Connected Work Graph (Slot: {selectedSlot})</span>
-                  <button
-                    type="button"
-                    className="cp-btn-link"
-                    onClick={() => setShowDescriptions((v) => !v)}
-                  >
-                    {showDescriptions ? 'Hide live previews' : 'Show live previews'}
-                  </button>
+                  <div className="cp-header-controls">
+                    <button
+                      type="button"
+                      className="cp-btn-link"
+                      onClick={() => setShowHashes((v) => !v)}
+                    >
+                      {showHashes ? 'Hide hashes' : 'Show hashes'}
+                    </button>
+                    <button
+                      type="button"
+                      className="cp-btn-link"
+                      onClick={() => setShowDescriptions((v) => !v)}
+                    >
+                      {showDescriptions ? 'Hide previews' : 'Show previews'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Task Summary */}
@@ -1002,7 +1043,7 @@ export default function App({
                     </span>
                   </div>
                   <div className="cp-row-meta">{liveAnchor.summary}</div>
-                  {liveAnchor.capturedSummaryFingerprint && (
+                  {showHashes && liveAnchor.capturedSummaryFingerprint && (
                     <div className="cp-hash">
                       SHA-256: {liveAnchor.capturedSummaryFingerprint} → {liveAnchor.currentSummaryFingerprint}
                     </div>
@@ -1013,7 +1054,7 @@ export default function App({
                 <div className="cp-row">
                   <div className="cp-row-top">
                     <span className="cp-row-label">
-                      Task description ({liveAnchor.adfSections?.length ?? 0} ADF sections)
+                      Specification ({liveAnchor.adfSections?.length ?? 0} ADF sections)
                     </span>
                     <span
                       className={
@@ -1031,7 +1072,7 @@ export default function App({
                         : 'Matched'}
                     </span>
                   </div>
-                  {liveAnchor.capturedDescriptionFingerprint && (
+                  {showHashes && liveAnchor.capturedDescriptionFingerprint && (
                     <div className="cp-hash">
                       SHA-256: {liveAnchor.capturedDescriptionFingerprint} → {liveAnchor.currentDescriptionFingerprint}
                     </div>
@@ -1400,6 +1441,29 @@ export default function App({
                     <div className="cp-hash">
                       Live Verified Root: {report.merkle.currentRoot || '—'} ({report.merkle.leafCount} Merkle leaves)
                     </div>
+                  </div>
+                )}
+
+                {report.artifacts?.recoveryDeltaBrief && (
+                  <div className="cp-row">
+                    <div className="cp-row-top">
+                      <span className="cp-row-label">
+                        Incremental Recovery Delta Brief (Re-Align Coding Agent)
+                      </span>
+                      <button
+                        type="button"
+                        className="cp-btn cp-btn-delta"
+                        onClick={() =>
+                          handleCopyText(
+                            'Agent Recovery Delta Brief',
+                            report.artifacts.recoveryDeltaBrief
+                          )
+                        }
+                      >
+                        Copy Recovery Delta
+                      </button>
+                    </div>
+                    <pre className="cp-preview">{report.artifacts.recoveryDeltaBrief}</pre>
                   </div>
                 )}
 

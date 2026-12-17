@@ -213,3 +213,67 @@ export function buildPrVerificationReceipt({
 
   return lines.join('\n');
 }
+
+// v6.0 Incremental Re-Alignment Contract: when context drifts mid-implementation, gives
+// Claude Code / Cursor / Codex a surgical delta brief so the agent updates ONLY affected
+// requirements instead of restarting from scratch — while keeping zero stored prose in KVS.
+export function buildAgentRecoveryDeltaBrief({
+  issueKey,
+  slot = 'default',
+  report,
+  baselineMerkle,
+  currentMerkle,
+}) {
+  if (!report || report.status !== 'REVIEW_REQUIRED') {
+    return null;
+  }
+
+  const safeKey = issueKey || report?.scope?.anchorKey || 'UNKNOWN';
+  const baseShort = (baselineMerkle?.merkleRoot || '').slice(0, 12) || 'baseline';
+  const liveShort = (currentMerkle?.merkleRoot || '').slice(0, 12) || 'live';
+  const deltaLines = [];
+
+  for (const sd of report.structuralDiff?.sectionDiffs || []) {
+    if (sd.changeType === 'sections_removed') {
+      deltaLines.push(`- **Jira ADF Structure**: ${sd.removedCount} section(s) removed from \`${safeKey}\`.`);
+    } else if (sd.changeType === 'section_added') {
+      deltaLines.push(`- **Jira ADF Section Added**: \`${sd.liveHeading}\` on \`${safeKey}\`.`);
+    } else if (sd.liveHeading) {
+      deltaLines.push(`- **Jira ADF Section Modified**: \`${sd.liveHeading}\` on \`${safeKey}\`.`);
+    }
+  }
+
+  for (const fc of report.structuralDiff?.facetChanges || []) {
+    deltaLines.push(`- **Jira Requirement Facet**: ${fc.label}.`);
+  }
+
+  for (const chg of report.changes || []) {
+    if (chg.kind === 'anchor' && chg.field === 'description' && deltaLines.length > 0) {
+      continue;
+    }
+    const target =
+      chg.sourceKey || (chg.kind === 'confluence' ? `Confluence #${chg.sourceId}` : safeKey);
+    const detail = chg.detail ? ` (${chg.detail})` : '';
+    deltaLines.push(`- **${chg.kind.toUpperCase()} · ${target}**: \`${chg.field}\` changed${detail}.`);
+  }
+
+  if (deltaLines.length === 0) {
+    deltaLines.push(`- Scoped fingerprint diverged on \`${safeKey}\` (\`${baseShort}\` -> \`${liveShort}\`).`);
+  }
+
+  return [
+    `# Context Checkpoint — Incremental Recovery Delta (${safeKey})`,
+    ``,
+    `> **PAUSE MERGE**: Connected Atlassian context drifted while implementing \`${safeKey}\` (slot \`${slot}\`).`,
+    `> Merkle root shifted: \`${baseShort}\` -> \`${liveShort}\`. Keep all unaffected code intact and reconcile ONLY the deltas below.`,
+    ``,
+    `## Exact Drifted Context`,
+    ...deltaLines,
+    ``,
+    `## Required Recovery Steps`,
+    `1. Re-read the live Jira work item \`${safeKey}\` and any drifted linked blockers or Confluence specifications listed above.`,
+    `2. Update only the code paths and tests impacted by those exact changes.`,
+    `3. Ask the engineer to review and explicitly replace baseline slot \`${slot}\` in Jira (or invoke \`capture-context-checkpoint\` with \`confirmReplace: true\`).`,
+    `4. Call \`check-context-checkpoint\` to confirm \`UNCHANGED\` and unlock the Jira Workflow Gate + offline CI Merkle check.`,
+  ].join('\n');
+}

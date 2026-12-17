@@ -22,14 +22,14 @@ function initialWorld() {
   return {
     summary: 'Implement batch invoice CSV export worker',
     acSection: 'UTF-8 CSV output, columns: id, issued_at, total_cents; max 10,000 rows.',
-    apiSection: 'POST /internal/exports/invoices -> 202 Accepted',
+    apiSection: 'POST /v1/exports/invoices -> 202 Accepted',
     checklistDone: 1,
-    dep2Status: 'Done',
-    dep2Readable: true,
-    dep3Status: 'Open',
-    confVersion: 12,
+    dep1Status: 'Done',
+    dep1Readable: true,
+    dep3Status: 'To Do',
+    confVersion: 3,
     confReadable: true,
-    slots: {}, // slotName -> { capturedAt, acSection, dep2Status, confVersion, root, audit: [] }
+    slots: {}, // slotName -> { capturedAt, acSection, dep1Status, confVersion, root, audit: [] }
   };
 }
 
@@ -61,7 +61,7 @@ function DemoShell() {
     const base = w.slots[slotName] || null;
     const curSumH = simpleHex(w.summary);
     const curDescH = simpleHex(`${w.acSection}|${w.apiSection}|${w.checklistDone}`);
-    const curRoot = simpleHex(`${curSumH}|${curDescH}|${w.dep2Status}|${w.confVersion}`);
+    const curRoot = simpleHex(`${curSumH}|${curDescH}|${w.dep1Status}|${w.confVersion}`);
     const receiptId = `CCP-V3-${curRoot.slice(0, 12).toUpperCase()}`;
 
     const availableSlots = Object.entries(w.slots).map(([slot, b]) => ({
@@ -75,11 +75,11 @@ function DemoShell() {
         slot: slotName,
         checkedAt: nowIso,
         scope: {
-          anchorId: '10001',
-          anchorKey: 'CHK-1',
+          anchorId: '10002',
+          anchorKey: 'CHK-2',
           projectKey: 'CHK',
           adfSectionCount: 2,
-          readableBlockingCount: w.dep2Readable ? 2 : 1,
+          readableBlockingCount: w.dep1Readable ? 2 : 1,
           readableConfluenceCount: w.confReadable ? 1 : 0,
           ignoredNonBlockingCount: 1,
           maxDependencies: 10,
@@ -89,21 +89,22 @@ function DemoShell() {
         changes: [],
         reasonCodes: [],
         recommendation:
-          'No checkpoint exists in this slot for your account. Capture a checkpoint before handing the task to an agent.',
+          'Capture a deterministic baseline before handing this task to a coding agent.',
         merkle: { receiptId, baselineRoot: null, currentRoot: curRoot, leafCount: 4 },
         availableSlots,
         auditLog: [],
         artifacts: {
-          handoffPrompt: `# Context Checkpoint — Agent Handoff Contract (CHK-1)\n- Slot: ${slotName}\n- Capture a checkpoint first to lock Merkle root.`,
-          prReceipt: `### Context Checkpoint Verification Receipt — \`CHK-1\`\n- Status: UNTRACKED (\`NO_CHECKPOINT\`)`,
+          handoffPrompt: `# Context Checkpoint — Agent Handoff Contract (CHK-2)\n- Slot: ${slotName}\n- Capture a checkpoint first to lock Merkle root.`,
+          prReceipt: `### Context Checkpoint Verification Receipt — \`CHK-2\`\n- Status: UNTRACKED (\`NO_CHECKPOINT\`)`,
+          recoveryDeltaBrief: null,
         },
         liveView: makeLiveView(w, null, curSumH, curDescH),
       };
     }
 
-    if (!w.dep2Readable || !w.confReadable) {
+    if (!w.dep1Readable || !w.confReadable) {
       const reasons = [];
-      if (!w.dep2Readable) reasons.push('SOURCE_UNAVAILABLE');
+      if (!w.dep1Readable) reasons.push('SOURCE_UNAVAILABLE');
       if (!w.confReadable) reasons.push('CONFLUENCE_SOURCE_UNAVAILABLE');
       return {
         status: 'CANNOT_VERIFY',
@@ -111,11 +112,11 @@ function DemoShell() {
         checkedAt: nowIso,
         checkpointAt: base.capturedAt,
         scope: {
-          anchorId: '10001',
-          anchorKey: 'CHK-1',
+          anchorId: '10002',
+          anchorKey: 'CHK-2',
           projectKey: 'CHK',
           adfSectionCount: 2,
-          readableBlockingCount: w.dep2Readable ? 2 : 1,
+          readableBlockingCount: w.dep1Readable ? 2 : 1,
           readableConfluenceCount: w.confReadable ? 1 : 0,
           ignoredNonBlockingCount: 1,
           maxDependencies: 10,
@@ -131,8 +132,9 @@ function DemoShell() {
         availableSlots,
         auditLog: base.audit,
         artifacts: {
-          handoffPrompt: `# Context Checkpoint — Agent Handoff Contract (CHK-1)\n- Slot: \`${slotName}\`\n- Status: CANNOT_VERIFY (${reasons.join(', ')})`,
-          prReceipt: `### Context Checkpoint Verification Receipt — \`CHK-1\`\n| Status | UNVERIFIED (\`CANNOT_VERIFY\`) |\n| Reasons | \`${reasons.join(', ')}\` |`,
+          handoffPrompt: `# Context Checkpoint — Agent Handoff Contract (CHK-2)\n- Slot: \`${slotName}\`\n- Status: CANNOT_VERIFY (${reasons.join(', ')})`,
+          prReceipt: `### Context Checkpoint Verification Receipt — \`CHK-2\`\n| Status | UNVERIFIED (\`CANNOT_VERIFY\`) |\n| Reasons | \`${reasons.join(', ')}\` |`,
+          recoveryDeltaBrief: null,
         },
         liveView: makeLiveView(w, base, curSumH, curDescH),
       };
@@ -145,7 +147,7 @@ function DemoShell() {
       changes.push({
         kind: 'anchor',
         field: 'description',
-        sourceKey: 'CHK-1',
+        sourceKey: 'CHK-2',
         capturedFingerprint: base.descH.slice(0, 12),
         currentFingerprint: curDescH.slice(0, 12),
       });
@@ -160,35 +162,58 @@ function DemoShell() {
     }
     if (base.checklistDone !== w.checklistDone) {
       if (!changes.some((c) => c.field === 'description')) {
-        changes.push({ kind: 'anchor', field: 'description', sourceKey: 'CHK-1' });
+        changes.push({ kind: 'anchor', field: 'description', sourceKey: 'CHK-2' });
       }
       facetChanges.push({
         facet: 'checklist',
         label: `Task checklist modified (${w.checklistDone}/3 done)`,
       });
     }
-    if (base.dep2Status !== w.dep2Status) {
-      changes.push({ kind: 'dependency', field: 'status', sourceKey: 'CHK-2' });
+    if (base.dep1Status !== w.dep1Status) {
+      changes.push({ kind: 'dependency', field: 'status', sourceKey: 'CHK-1' });
     }
     if (base.confVersion !== w.confVersion) {
       changes.push({
         kind: 'confluence',
         field: 'version',
-        sourceId: '9001',
+        sourceId: '4227350',
         sourceKey: 'Confluence: Invoice Export Architecture PRD',
         detail: `v${base.confVersion} → v${w.confVersion}`,
       });
     }
 
     const status = changes.length > 0 ? 'REVIEW_REQUIRED' : 'UNCHANGED';
+    const recoveryDeltaBrief =
+      status === 'REVIEW_REQUIRED'
+        ? [
+            `# Context Checkpoint — Incremental Recovery Delta (CHK-2)`,
+            ``,
+            `> **PAUSE MERGE**: Connected context drifted while implementing \`CHK-2\` (slot \`${slotName}\`).`,
+            `> Merkle root shifted: \`${base.root.slice(0, 12)}\` -> \`${curRoot.slice(0, 12)}\`. Keep unaffected code intact and reconcile ONLY the deltas below.`,
+            ``,
+            `## Exact Drifted Context`,
+            ...sectionDiffs.map((s) => `- **Jira ADF Section Modified**: \`${s.liveHeading}\` on \`CHK-2\`.`),
+            ...(base.dep1Status !== w.dep1Status
+              ? [`- **DEPENDENCY · CHK-1**: \`status\` reopened (\`Done\` → \`${w.dep1Status}\`).`]
+              : []),
+            ...(base.confVersion !== w.confVersion
+              ? [`- **CONFLUENCE · #4227350**: \`Invoice Export Architecture PRD\` updated (\`v${base.confVersion} → v${w.confVersion}\`, section \`Webhook Retry Policy\`).`]
+              : []),
+            ``,
+            `## Required Recovery Steps`,
+            `1. Re-read live \`CHK-2\` and the drifted sections above.`,
+            `2. Patch only impacted code & tests, then call \`check-context-checkpoint\` after baseline refresh to unlock Jira Workflow Gate.`,
+          ].join('\n')
+        : null;
+
     return {
       status,
       slot: slotName,
       checkedAt: nowIso,
       checkpointAt: base.capturedAt,
       scope: {
-        anchorId: '10001',
-        anchorKey: 'CHK-1',
+        anchorId: '10002',
+        anchorKey: 'CHK-2',
         projectKey: 'CHK',
         adfSectionCount: 2,
         readableBlockingCount: 2,
@@ -204,8 +229,8 @@ function DemoShell() {
       reasonCodes: [],
       recommendation:
         status === 'REVIEW_REQUIRED'
-          ? 'Connected context drifted since your checkpoint. Review the highlighted ADF sections, reopened blockers, or updated Confluence spec versions before continuing or merging.'
-          : 'Selected readable Jira fields, structural ADF sections, direct blocking dependencies, and linked Confluence specs match your captured fingerprint.',
+          ? 'Review the drifted sections, reopened blocker, or updated Confluence spec before continuing or merging.'
+          : 'All scoped Jira sections, direct blockers, and linked Confluence specifications match your locked fingerprint.',
       merkle: {
         receiptId,
         baselineRoot: base.root,
@@ -216,14 +241,14 @@ function DemoShell() {
       auditLog: base.audit,
       artifacts: {
         handoffPrompt: [
-          `# Context Checkpoint — Agent Handoff Contract (CHK-1)`,
+          `# Context Checkpoint — Agent Handoff Contract (CHK-2)`,
           `- **Baseline Slot**: \`${slotName}\``,
           `- **Receipt ID**: \`CCP-V3-${base.root.slice(0, 12).toUpperCase()}\``,
           `- **Baseline Merkle Root**: \`${base.root}\``,
-          `- **Mandatory Check**: Call \`check-context-checkpoint\` with \`{ "issueKey": "CHK-1", "slot": "${slotName}" }\` before opening PR.`,
+          `- **Mandatory Check**: Call \`check-context-checkpoint\` with \`{ "issueKey": "CHK-2", "slot": "${slotName}" }\` before opening PR.`,
         ].join('\n'),
         prReceipt: [
-          `### Context Checkpoint Verification Receipt — \`CHK-1\``,
+          `### Context Checkpoint Verification Receipt — \`CHK-2\``,
           `| Property | Value |`,
           `|---|---|`,
           `| **Status** | **${status}** |`,
@@ -232,6 +257,7 @@ function DemoShell() {
           `| **Baseline Merkle Root** | \`${base.root}\` |`,
           `| **Live Merkle Root** | \`${curRoot}\` |`,
         ].join('\n'),
+        recoveryDeltaBrief,
       },
       liveView: makeLiveView(w, base, curSumH, curDescH),
     };
@@ -239,16 +265,16 @@ function DemoShell() {
 
   function makeLiveView(w, base, curSumH, curDescH) {
     const deps = [];
-    if (w.dep2Readable) {
+    if (w.dep1Readable) {
       deps.push({
-        id: '10002',
-        key: 'CHK-2',
+        id: '10001',
+        key: 'CHK-1',
         direction: 'is blocked by',
-        summary: 'Finalize invoice ledger schema',
-        statusName: w.dep2Status,
+        summary: 'Finalize invoice ledger DB schema',
+        statusName: w.dep1Status,
         descriptionPreview: 'Columns: id (uuid), issued_at (timestamptz), total_cents (bigint)',
         isNewSinceCheckpoint: false,
-        changedFields: base && base.dep2Status !== w.dep2Status ? ['status'] : [],
+        changedFields: base && base.dep1Status !== w.dep1Status ? ['status'] : [],
       });
     }
     deps.push({
@@ -265,32 +291,41 @@ function DemoShell() {
     const conf = w.confReadable
       ? [
           {
-            id: '9001',
+            id: '4227350',
             title: 'Invoice Export Architecture PRD',
             versionNumber: w.confVersion,
             capturedVersionNumber: base ? base.confVersion : null,
             status: 'current',
-            webui: '/spaces/ENG/pages/9001',
+            webui: '/wiki/spaces/ENGS/pages/4227350',
             isNewSinceCheckpoint: false,
             changedBadges:
               base && base.confVersion !== w.confVersion
                 ? [`v${base.confVersion} → v${w.confVersion}`]
                 : [],
+            structuralDiff:
+              base && base.confVersion !== w.confVersion
+                ? {
+                    facetChanges: [],
+                    sectionDiffs: [
+                      { changeType: 'section_body_modified', liveHeading: 'Webhook Retry Policy' },
+                    ],
+                  }
+                : null,
           },
         ]
       : [];
 
     return {
       anchor: {
-        id: '10001',
-        key: 'CHK-1',
+        id: '10002',
+        key: 'CHK-2',
         projectKey: 'CHK',
         summary: w.summary,
         statusName: 'In Progress',
-        descriptionPreview: `## Acceptance Criteria\n${w.acSection}\n\n## API Endpoint\n${w.apiSection}`,
+        descriptionPreview: `## Acceptance Criteria\n${w.acSection}\n\n## API Contract\n${w.apiSection}`,
         adfSections: [
           { ordinal: 0, level: 2, headingText: 'Acceptance Criteria', blockCount: 2 },
-          { ordinal: 1, level: 2, headingText: 'API Endpoint', blockCount: 1 },
+          { ordinal: 1, level: 2, headingText: 'API Contract', blockCount: 1 },
         ],
         summaryChanged: false,
         descriptionChanged: Boolean(
@@ -331,7 +366,7 @@ function DemoShell() {
             tool: 'check-context-checkpoint',
             deterministic: true,
             readOnly: true,
-            issueKey: 'CHK-1',
+            issueKey: 'CHK-2',
             slot,
             status: rep.status,
             receiptId: rep.merkle?.receiptId,
@@ -339,19 +374,19 @@ function DemoShell() {
             structuralDiff: rep.structuralDiff,
             reasonCodes: rep.reasonCodes,
           });
-          return { ok: true, issueKey: 'CHK-1', report: buildReportForSlot(slot) };
+          return { ok: true, issueKey: 'CHK-2', report: buildReportForSlot(slot) };
         }
 
         if (method === 'captureCheckpoint') {
           if (w.slots[slot] && payload.confirmReplace !== true) {
             return { ok: false, errorCode: 'CONFIRM_REPLACE_REQUIRED' };
           }
-          if (!w.dep2Readable || !w.confReadable) {
+          if (!w.dep1Readable || !w.confReadable) {
             return { ok: false, errorCode: 'SOURCE_UNAVAILABLE', report: buildReportForSlot(slot) };
           }
           const sumH = simpleHex(w.summary);
           const descH = simpleHex(`${w.acSection}|${w.apiSection}|${w.checklistDone}`);
-          const root = simpleHex(`${sumH}|${descH}|${w.dep2Status}|${w.confVersion}`);
+          const root = simpleHex(`${sumH}|${descH}|${w.dep1Status}|${w.confVersion}`);
           const nowIso = new Date().toISOString();
           const prevAudit = w.slots[slot]?.audit || [];
           w.slots[slot] = {
@@ -360,7 +395,7 @@ function DemoShell() {
             descH,
             acSection: w.acSection,
             checklistDone: w.checklistDone,
-            dep2Status: w.dep2Status,
+            dep1Status: w.dep1Status,
             confVersion: w.confVersion,
             root,
             audit: [
@@ -380,17 +415,17 @@ function DemoShell() {
             tool: 'capture-context-checkpoint',
             deterministic: true,
             ok: true,
-            issueKey: 'CHK-1',
+            issueKey: 'CHK-2',
             slot,
             status: rep.status,
             receiptId: rep.merkle?.receiptId,
           });
-          return { ok: true, issueKey: 'CHK-1', report: rep };
+          return { ok: true, issueKey: 'CHK-2', report: rep };
         }
 
         if (method === 'deleteCheckpoint') {
           delete w.slots[slot];
-          return { ok: true, issueKey: 'CHK-1', report: buildReportForSlot(slot) };
+          return { ok: true, issueKey: 'CHK-2', report: buildReportForSlot(slot) };
         }
 
         if (method === 'sweepProject') {
@@ -400,7 +435,7 @@ function DemoShell() {
             .map((s) => {
               const r = buildReportForSlot(s);
               return {
-                issueKey: 'CHK-1',
+                issueKey: 'CHK-2',
                 summary: w.summary,
                 statusName: 'In Progress',
                 slot: s,
@@ -489,8 +524,8 @@ function DemoShell() {
             const driftedSections =
               base.confVersion !== w.confVersion ? ['Webhook Retry Policy'] : [];
             return {
-              anchorId: '10001',
-              issueKey: 'CHK-1',
+              anchorId: '10002',
+              issueKey: 'CHK-2',
               summary: w.summary,
               statusName: 'In Progress',
               slot: s,
@@ -549,7 +584,7 @@ function DemoShell() {
         }),
       mutateBlocker: () =>
         triggerWorldMutation((w) => {
-          w.dep2Status = 'Open';
+          w.dep1Status = 'In Progress';
         }),
       mutateConfluence: () =>
         triggerWorldMutation((w) => {
@@ -557,14 +592,14 @@ function DemoShell() {
         }),
       revokeDep: () =>
         triggerWorldMutation((w) => {
-          w.dep2Readable = false;
+          w.dep1Readable = false;
         }),
       mutateAllSilent: () => {
         const w = worldRef.current;
         w.acSection =
           'UTF-8 CSV + Parquet output, columns: id, issued_at, tax_id, total_cents; max 50,000 rows.';
         w.checklistDone = 2;
-        w.dep2Status = 'Open';
+        w.dep1Status = 'In Progress';
         w.confVersion += 1;
       },
       resetWorld: () => {
@@ -630,11 +665,11 @@ function DemoShell() {
             className="cp-btn"
             onClick={() =>
               triggerWorldMutation((w) => {
-                w.dep2Status = 'Open';
+                w.dep1Status = 'In Progress';
               })
             }
           >
-            Reopen Blocker CHK-2 (Done → Open)
+            Reopen Blocker CHK-1 (Done → In Progress)
           </button>
           <button
             type="button"
@@ -652,11 +687,11 @@ function DemoShell() {
             className="cp-btn cp-btn-danger"
             onClick={() =>
               triggerWorldMutation((w) => {
-                w.dep2Readable = false;
+                w.dep1Readable = false;
               })
             }
           >
-            Revoke CHK-2 Permission (403)
+            Revoke CHK-1 Permission (403)
           </button>
           <button
             type="button"
