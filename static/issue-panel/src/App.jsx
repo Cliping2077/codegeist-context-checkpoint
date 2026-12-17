@@ -570,7 +570,6 @@ export default function App({
   const [busyAction, setBusyAction] = useState(initialReport ? null : 'loading');
   const [errorMsg, setErrorMsg] = useState(null);
   const [confirmMode, setConfirmMode] = useState(null);
-  const [showDescriptions, setShowDescriptions] = useState(Boolean(initialReport));
   const [showHashes, setShowHashes] = useState(false);
   const [copiedBanner, setCopiedBanner] = useState(null);
   const inFlightRef = useRef(false);
@@ -716,92 +715,293 @@ export default function App({
   const totalGraphNodes =
     1 + (liveParent ? 1 : 0) + liveSubtasks.length + liveDeps.length + liveConf.length;
 
-  return (
-    <div className="cp-shell" aria-busy={isBusy}>
-      <header className="cp-topbar">
-        <div className="cp-title-group">
-          <h1 className="cp-title">Context Checkpoint</h1>
-          {(issueKey || report?.scope?.anchorKey) && (
-            <span className="cp-key-pill">{issueKey || report.scope.anchorKey}</span>
-          )}
-          {report?.merkle?.receiptId && report.status !== 'NO_CHECKPOINT' && (
-            <span className="cp-receipt-pill">{report.merkle.receiptId}</span>
-          )}
-        </div>
+  // Build clean human-readable items split into "Needs review" vs "Unchanged / Monitored"
+  const driftedItems = [];
+  const steadyItems = [];
 
-        <div className="cp-actions">
-          {report?.status === 'NO_CHECKPOINT' ? (
-            <button
-              type="button"
-              className="cp-btn cp-btn-primary"
-              disabled={isBusy}
-              onClick={handleCaptureNew}
-            >
-              {busyAction === 'capture' ? 'Capturing…' : 'Capture checkpoint'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="cp-btn cp-btn-primary"
-              disabled={isBusy}
-              onClick={() => loadStatus('recheck', selectedSlot, true)}
-            >
-              {busyAction === 'recheck' || busyAction === 'loading' ? 'Checking…' : 'Re-check'}
-            </button>
-          )}
+  if (liveAnchor) {
+    const anchorDrifted = Boolean(liveAnchor.summaryChanged || liveAnchor.descriptionChanged);
+    const anchorDiffNotes = [];
+    if (liveAnchor.summaryChanged) {
+      anchorDiffNotes.push('Task summary edited');
+    }
+    if (report?.structuralDiff?.facetChanges?.length > 0) {
+      for (const fc of report.structuralDiff.facetChanges) {
+        anchorDiffNotes.push(fc.label);
+      }
+    }
+    if (report?.structuralDiff?.sectionDiffs?.length > 0) {
+      for (const sd of report.structuralDiff.sectionDiffs) {
+        if (sd.changeType === 'sections_removed') {
+          anchorDiffNotes.push(`${sd.removedCount} section(s) removed`);
+        } else if (sd.changeType === 'section_added') {
+          anchorDiffNotes.push(`New section "${sd.liveHeading}" added`);
+        } else {
+          anchorDiffNotes.push(`Section "${sd.liveHeading}" updated`);
+        }
+      }
+    }
+    const secCount = liveAnchor.adfSections?.length ?? 0;
+    const anchorCard = {
+      key: 'anchor-spec',
+      kind: 'anchor',
+      title: 'Task specification',
+      subtitle: liveAnchor.summary,
+      meta: secCount > 0 ? `${secCount} section${secCount === 1 ? '' : 's'}` : null,
+      diffNotes: anchorDiffNotes,
+      badges: anchorDrifted ? ['Changed'] : [],
+      drifted: anchorDrifted,
+      hashes:
+        showHashes && (liveAnchor.capturedDescriptionFingerprint || liveAnchor.capturedSummaryFingerprint)
+          ? `SHA-256: ${liveAnchor.capturedDescriptionFingerprint || liveAnchor.capturedSummaryFingerprint} → ${liveAnchor.currentDescriptionFingerprint || liveAnchor.currentSummaryFingerprint}`
+          : null,
+    };
+    if (anchorDrifted) driftedItems.push(anchorCard);
+    else steadyItems.push(anchorCard);
+  }
 
-          {report && report.status !== 'NO_CHECKPOINT' && (
-            <>
-              <button
-                type="button"
-                className="cp-btn"
-                disabled={isBusy}
-                onClick={() => setConfirmMode(confirmMode === 'replace' ? null : 'replace')}
-              >
-                Replace checkpoint
-              </button>
-              {hasBaseline && (
-                <button
-                  type="button"
-                  className="cp-btn"
-                  disabled={isBusy}
-                  onClick={() => setConfirmMode(confirmMode === 'delete' ? null : 'delete')}
-                >
-                  Delete
-                </button>
+  for (const pg of liveConf) {
+    const hasConfDrift = Boolean(pg.isNewSinceCheckpoint || pg.changedBadges?.length > 0);
+    const confDiffNotes = [];
+    if (pg.structuralDiff?.facetChanges?.length > 0) {
+      for (const fc of pg.structuralDiff.facetChanges) {
+        confDiffNotes.push(fc.label);
+      }
+    }
+    if (pg.structuralDiff?.sectionDiffs?.length > 0) {
+      for (const sd of pg.structuralDiff.sectionDiffs) {
+        if (sd.changeType === 'sections_removed') {
+          confDiffNotes.push(`${sd.removedCount} section(s) removed`);
+        } else if (sd.changeType === 'section_added') {
+          confDiffNotes.push(`Section "${sd.liveHeading}" added`);
+        } else {
+          confDiffNotes.push(`Section "${sd.liveHeading}" updated`);
+        }
+      }
+    }
+    const confBadges = [];
+    if (pg.isNewSinceCheckpoint) confBadges.push('New spec');
+    if (pg.changedBadges?.length) confBadges.push(...pg.changedBadges);
+    const confCard = {
+      key: `conf-${pg.id}`,
+      kind: 'confluence',
+      title: pg.title || `Confluence #${pg.id}`,
+      linkLabel: pg.title || `Confluence #${pg.id}`,
+      onOpen: pg.webui ? () => handleOpenConfluence(pg.webui) : null,
+      subtitle: `Confluence · v${pg.versionNumber}${pg.adfSectionCount > 0 ? ` · ${pg.adfSectionCount} sections` : ''}`,
+      diffNotes: confDiffNotes,
+      badges: confBadges,
+      drifted: hasConfDrift,
+    };
+    if (hasConfDrift) driftedItems.push(confCard);
+    else steadyItems.push(confCard);
+  }
+
+  if (liveParent) {
+    const parentDrifted = Boolean(
+      liveAnchor?.parentLinkChanged ||
+        liveParent.isNewSinceCheckpoint ||
+        liveParent.changedFields?.length > 0
+    );
+    const parentBadges = [];
+    if (liveAnchor?.parentLinkChanged || liveParent.isNewSinceCheckpoint) {
+      parentBadges.push('Parent re-linked');
+    }
+    if (liveParent.changedFields?.length) {
+      for (const f of liveParent.changedFields) parentBadges.push(`${f} changed`);
+    }
+    const parentCard = {
+      key: `parent-${liveParent.id}`,
+      kind: 'jira',
+      keyBadge: liveParent.key || `#${liveParent.id}`,
+      onOpen: liveParent.key ? () => handleOpenIssue(liveParent.key) : null,
+      title: liveParent.summary,
+      subtitle: `Parent · ${liveParent.statusName}`,
+      diffNotes: [],
+      badges: parentBadges,
+      drifted: parentDrifted,
+    };
+    if (parentDrifted) driftedItems.push(parentCard);
+    else steadyItems.push(parentCard);
+  }
+
+  for (const dep of liveDeps) {
+    const depDrifted = Boolean(dep.isNewSinceCheckpoint || dep.changedFields?.length > 0);
+    const depBadges = [];
+    if (dep.isNewSinceCheckpoint) depBadges.push('New link');
+    if (dep.changedFields?.length) {
+      for (const f of dep.changedFields) depBadges.push(`${f} changed`);
+    }
+    const depCard = {
+      key: `dep-${dep.id}`,
+      kind: 'jira',
+      keyBadge: dep.key || `Issue #${dep.id}`,
+      onOpen: dep.key ? () => handleOpenIssue(dep.key) : null,
+      title: dep.summary,
+      subtitle: `${dep.direction} · ${dep.statusName}`,
+      diffNotes: [],
+      badges: depBadges,
+      drifted: depDrifted,
+    };
+    if (depDrifted) driftedItems.push(depCard);
+    else steadyItems.push(depCard);
+  }
+
+  for (const st of liveSubtasks) {
+    const subDrifted = Boolean(st.isNewSinceCheckpoint || st.changedFields?.length > 0);
+    const subBadges = [];
+    if (st.isNewSinceCheckpoint) subBadges.push('New subtask');
+    if (st.changedFields?.length) {
+      for (const f of st.changedFields) subBadges.push(`${f} changed`);
+    }
+    const subCard = {
+      key: `sub-${st.id}`,
+      kind: 'jira',
+      keyBadge: st.key || `Subtask #${st.id}`,
+      onOpen: st.key ? () => handleOpenIssue(st.key) : null,
+      title: st.summary,
+      subtitle: `Subtask · ${st.statusName}`,
+      diffNotes: [],
+      badges: subBadges,
+      drifted: subDrifted,
+    };
+    if (subDrifted) driftedItems.push(subCard);
+    else steadyItems.push(subCard);
+  }
+
+  const renderContextItem = (item) => {
+    const dotCls = item.drifted
+      ? 'cp-dot cp-dot-changed cp-v7-item-dot'
+      : report?.status === 'NO_CHECKPOINT'
+      ? 'cp-dot cp-dot-none cp-v7-item-dot'
+      : 'cp-dot cp-dot-same cp-v7-item-dot';
+
+    return (
+      <div className="cp-v7-item" key={item.key}>
+        <div className="cp-v7-item-left">
+          <span className={dotCls} />
+          <div className="cp-v7-item-body">
+            <div className="cp-v7-item-title">
+              {item.kind === 'jira' && item.keyBadge && (
+                item.onOpen ? (
+                  <button type="button" className="cp-btn-link" onClick={item.onOpen}>
+                    {item.keyBadge}
+                  </button>
+                ) : (
+                  <span className="cp-key-pill">{item.keyBadge}</span>
+                )
               )}
-            </>
+              {item.kind === 'confluence' && item.onOpen ? (
+                <button type="button" className="cp-btn-link" onClick={item.onOpen}>
+                  {item.linkLabel}
+                </button>
+              ) : (
+                <span>{item.title}</span>
+              )}
+              {item.meta && <span className="cp-v7-meta-line">{item.meta}</span>}
+            </div>
+            {item.subtitle && <div className="cp-v7-item-sub">{item.subtitle}</div>}
+            {item.diffNotes?.length > 0 && (
+              <ul className="cp-v7-diff-list">
+                {item.diffNotes.map((note, idx) => (
+                  <li key={`${item.key}-d-${idx}`}>{note}</li>
+                ))}
+              </ul>
+            )}
+            {item.hashes && <div className="cp-hash">{item.hashes}</div>}
+          </div>
+        </div>
+        <div className="cp-v7-item-right">
+          {item.drifted ? (
+            <div className="cp-tag-list">
+              {item.badges.map((b, bIdx) => (
+                <span className="cp-lozenge cp-lozenge-changed" key={`${item.key}-b-${bIdx}`}>
+                  {b}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span className="cp-v7-meta-line">
+              {report?.status === 'NO_CHECKPOINT' ? 'Monitored' : 'Matched'}
+            </span>
           )}
         </div>
-      </header>
+      </div>
+    );
+  };
 
-      <div className="cp-slotbar" role="navigation" aria-label="Baseline slots">
-        <span className="cp-row-meta">Baseline Slot:</span>
-        <div className="cp-slot-pills">
-          {allSlotNames.map((slotName) => {
-            const active = slotName === selectedSlot;
-            const exists = capturedSlotSet.has(slotName);
-            return (
-              <button
-                key={slotName}
-                type="button"
-                disabled={isBusy}
-                className={active ? 'cp-slot-btn cp-slot-btn-active' : 'cp-slot-btn'}
-                onClick={() => handleSelectSlot(slotName)}
-              >
-                {exists ? `● ${slotName}` : slotName}
-              </button>
-            );
-          })}
+  const heroTitle =
+    report?.status === 'UNCHANGED'
+      ? 'Context matches baseline'
+      : report?.status === 'REVIEW_REQUIRED'
+      ? `${report.changes?.length || driftedItems.length || 1} change${
+          (report.changes?.length || driftedItems.length || 1) === 1 ? '' : 's'
+        } detected`
+      : report?.status === 'CANNOT_VERIFY'
+      ? 'Cannot verify context'
+      : 'No baseline locked yet';
+
+  const gateLabel =
+    report?.status === 'UNCHANGED' ? 'Workflow Gate: Pass' : 'Workflow Gate: Blocked';
+
+  return (
+    <div className="cp-v7-shell" aria-busy={isBusy}>
+      <header className="cp-v7-header">
+        <div className="cp-v7-brand">
+          <h1 className="cp-v7-h1">Context Checkpoint</h1>
+          <span className="cp-v7-select-wrap">
+            <select
+              className="cp-v7-slot-select"
+              aria-label="Baseline slot"
+              value={selectedSlot}
+              disabled={isBusy}
+              onChange={(e) => handleSelectSlot(e.target.value)}
+            >
+              {allSlotNames.map((slotName) => (
+                <option key={slotName} value={slotName}>
+                  {capturedSlotSet.has(slotName) ? `● ${slotName}` : slotName}
+                </option>
+              ))}
+            </select>
+            <svg className="cp-v7-chevron" viewBox="0 0 12 12" aria-hidden="true">
+              <path
+                d="M3 4.5L6 7.5L9 4.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
         </div>
-      </div>
 
-      <div className="cp-timestamps">
-        <span>Last checked: {formatTimestamp(report?.checkedAt)}</span>
-        {report?.checkpointAt && (
-          <span>Baseline captured: {formatTimestamp(report.checkpointAt)}</span>
+        {report && (
+          <nav className="cp-v7-seg" aria-label="Context Checkpoint views">
+            <button
+              type="button"
+              className={activeTab === 'scope' ? 'cp-v7-seg-btn cp-v7-seg-active' : 'cp-v7-seg-btn'}
+              onClick={() => setActiveTab('scope')}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              className={activeTab === 'topology' ? 'cp-v7-seg-btn cp-v7-seg-active' : 'cp-v7-seg-btn'}
+              onClick={() => setActiveTab('topology')}
+            >
+              Graph ({totalGraphNodes})
+            </button>
+            <button
+              type="button"
+              className={activeTab === 'handoff' ? 'cp-v7-seg-btn cp-v7-seg-active' : 'cp-v7-seg-btn'}
+              onClick={() => setActiveTab('handoff')}
+            >
+              Proof &amp; CI
+            </button>
+          </nav>
         )}
-      </div>
+      </header>
 
       {errorMsg && (
         <div className="cp-unavailable-box" role="alert">
@@ -828,7 +1028,7 @@ export default function App({
       {confirmMode === 'replace' && (
         <div className="cp-confirm-box" role="region" aria-label="Confirm checkpoint replacement">
           <p className="cp-confirm-text">
-            Replace slot &ldquo;{selectedSlot}&rdquo; with current readable Jira fields, ADF sections, parent/subtasks, blocking dependencies, and linked Confluence specs?
+            Replace slot &ldquo;{selectedSlot}&rdquo; with the current Jira specification, dependencies, and linked Confluence pages?
           </p>
           <div className="cp-actions">
             <button
@@ -854,7 +1054,7 @@ export default function App({
       {confirmMode === 'delete' && (
         <div className="cp-confirm-box" role="region" aria-label="Confirm checkpoint deletion">
           <p className="cp-confirm-text">
-            Delete your personal checkpoint in slot &ldquo;{selectedSlot}&rdquo; for this work item?
+            Delete your checkpoint in slot &ldquo;{selectedSlot}&rdquo; for this work item?
           </p>
           <div className="cp-actions">
             <button
@@ -878,88 +1078,86 @@ export default function App({
       )}
 
       {busyAction === 'loading' && !report ? (
-        <div className="cp-banner cp-banner-none" role="status" aria-live="polite">
-          <span className="cp-lozenge cp-lozenge-none">Loading</span>
-          <p className="cp-banner-text">Verifying readable issue context under your Jira permissions…</p>
+        <div className="cp-v7-hero cp-banner-none" role="status" aria-live="polite">
+          <div className="cp-v7-hero-copy">
+            <h2 className="cp-v7-hero-title">Checking context…</h2>
+            <p className="cp-v7-hero-sub">Verifying readable issue context under your Jira permissions…</p>
+          </div>
         </div>
       ) : (
         report && (
           <>
-            <section className={meta.bannerClass} role="status" aria-live="polite">
-              <div className="cp-verdict-layout">
+            <section
+              className={`cp-v7-hero ${meta.bannerClass.replace('cp-banner ', '')}`}
+              role="status"
+              aria-live="polite"
+            >
+              <div className="cp-v7-hero-left">
                 <IntegrityRing status={report.status} driftCount={report.changes?.length || 0} />
-                <div className="cp-verdict-main">
-                  <div className="cp-banner-header">
-                    <div className="cp-title-group">
-                      <span className={meta.lozengeClass}>{meta.label}</span>
-                      <span className="cp-verdict-title">
-                        {report.status === 'UNCHANGED'
-                          ? 'Connected context matches your baseline'
-                          : report.status === 'REVIEW_REQUIRED'
-                          ? `${report.changes?.length || 1} connected change${
-                              (report.changes?.length || 1) === 1 ? '' : 's'
-                            } detected`
-                          : report.status === 'CANNOT_VERIFY'
-                          ? 'Verification incomplete under your permissions'
-                          : 'Ready to lock connected context'}
-                      </span>
-                    </div>
-                    {report.status === 'REVIEW_REQUIRED' && report.artifacts?.recoveryDeltaBrief && (
-                      <button
-                        type="button"
-                        className="cp-btn cp-btn-delta"
-                        onClick={() =>
-                          handleCopyText(
-                            'Agent Recovery Delta Brief',
-                            report.artifacts.recoveryDeltaBrief
-                          )
-                        }
-                      >
-                        Copy Recovery Delta
-                      </button>
-                    )}
+                <div className="cp-v7-hero-copy">
+                  <div className="cp-v7-hero-title-row">
+                    <h2 className="cp-v7-hero-title">{heroTitle}</h2>
+                    <span className={meta.lozengeClass}>{meta.label}</span>
                   </div>
-                  <p className="cp-banner-text">{report.recommendation}</p>
-                  <div className="cp-signal-strip">
-                    <span className="cp-signal-item">
-                      <span
-                        className={
-                          report.status === 'UNCHANGED'
-                            ? 'cp-dot cp-dot-same'
-                            : report.status === 'REVIEW_REQUIRED'
-                            ? 'cp-dot cp-dot-changed'
-                            : report.status === 'CANNOT_VERIFY'
-                            ? 'cp-dot cp-dot-unknown'
-                            : 'cp-dot cp-dot-none'
-                        }
-                      />
-                      Workflow Gate: {report.status === 'UNCHANGED' ? 'Pass' : 'Blocked'}
-                    </span>
-                    <span className="cp-signal-item">
-                      <span
-                        className={
-                          report.status === 'UNCHANGED'
-                            ? 'cp-dot cp-dot-same'
-                            : 'cp-dot cp-dot-none'
-                        }
-                      />
-                      CI Merkle Proof: {report.status === 'UNCHANGED' ? 'Verified' : 'Held'}
-                    </span>
-                    {liveConf.length > 0 && (
-                      <span className="cp-signal-item">
-                        <span className="cp-dot cp-dot-info" />
-                        Confluence Spec Lock: {liveConf.length} Page{liveConf.length === 1 ? '' : 's'}
-                      </span>
-                    )}
-                    <span className="cp-signal-item">
-                      <span className="cp-dot cp-dot-info" />
-                      Rovo &amp; MCP v2 Active
-                    </span>
-                    {report.reasonCodes?.length > 0 && (
-                      <span className="cp-hash">Reason: {report.reasonCodes.join(', ')}</span>
-                    )}
-                  </div>
+                  <p className="cp-v7-hero-sub">
+                    {gateLabel} · {report.recommendation}
+                  </p>
                 </div>
+              </div>
+
+              <div className="cp-v7-hero-actions">
+                {report.status === 'NO_CHECKPOINT' ? (
+                  <button
+                    type="button"
+                    className="cp-btn cp-btn-primary"
+                    disabled={isBusy}
+                    onClick={handleCaptureNew}
+                  >
+                    {busyAction === 'capture' ? 'Capturing…' : 'Capture checkpoint'}
+                  </button>
+                ) : report.status === 'REVIEW_REQUIRED' && report.artifacts?.recoveryDeltaBrief ? (
+                  <>
+                    <button
+                      type="button"
+                      className="cp-btn cp-btn-delta"
+                      onClick={() =>
+                        handleCopyText(
+                          'Agent Recovery Delta Brief',
+                          report.artifacts.recoveryDeltaBrief
+                        )
+                      }
+                    >
+                      Copy Recovery Delta
+                    </button>
+                    <button
+                      type="button"
+                      className="cp-btn"
+                      disabled={isBusy}
+                      onClick={() => setConfirmMode(confirmMode === 'replace' ? null : 'replace')}
+                    >
+                      Replace checkpoint
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="cp-btn cp-btn-primary"
+                      disabled={isBusy}
+                      onClick={() => loadStatus('recheck', selectedSlot, true)}
+                    >
+                      {busyAction === 'recheck' || busyAction === 'loading' ? 'Checking…' : 'Re-check'}
+                    </button>
+                    <button
+                      type="button"
+                      className="cp-btn"
+                      disabled={isBusy}
+                      onClick={() => setConfirmMode(confirmMode === 'replace' ? null : 'replace')}
+                    >
+                      Replace checkpoint
+                    </button>
+                  </>
+                )}
               </div>
             </section>
 
@@ -969,443 +1167,46 @@ export default function App({
               </div>
             )}
 
-            <nav className="cp-tabs" aria-label="Context Checkpoint views">
-              <button
-                type="button"
-                className={activeTab === 'scope' ? 'cp-tab cp-tab-active' : 'cp-tab'}
-                onClick={() => setActiveTab('scope')}
-              >
-                Scope &amp; Structural Diff
-              </button>
-              <button
-                type="button"
-                className={activeTab === 'topology' ? 'cp-tab cp-tab-active' : 'cp-tab'}
-                onClick={() => setActiveTab('topology')}
-              >
-                Topology Graph ({totalGraphNodes})
-              </button>
-              <button
-                type="button"
-                className={activeTab === 'handoff' ? 'cp-tab cp-tab-active' : 'cp-tab'}
-                onClick={() => setActiveTab('handoff')}
-              >
-                Agent Handoff &amp; CI Receipt
-              </button>
-              <button
-                type="button"
-                className={activeTab === 'audit' ? 'cp-tab cp-tab-active' : 'cp-tab'}
-                onClick={() => setActiveTab('audit')}
-              >
-                Audit Ledger ({report.auditLog?.length || 0})
-              </button>
-            </nav>
-
             {activeTab === 'scope' && liveAnchor && (
-              <section className="cp-section" aria-label="Monitored context scope">
-                <div className="cp-section-header">
-                  <span>Connected Work Graph (Slot: {selectedSlot})</span>
-                  <div className="cp-header-controls">
-                    <button
-                      type="button"
-                      className="cp-btn-link"
-                      onClick={() => setShowHashes((v) => !v)}
-                    >
-                      {showHashes ? 'Hide hashes' : 'Show hashes'}
-                    </button>
-                    <button
-                      type="button"
-                      className="cp-btn-link"
-                      onClick={() => setShowDescriptions((v) => !v)}
-                    >
-                      {showDescriptions ? 'Hide previews' : 'Show previews'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Task Summary */}
-                <div className="cp-row">
-                  <div className="cp-row-top">
-                    <span className="cp-row-label">Task summary</span>
-                    <span
-                      className={
-                        liveAnchor.summaryChanged
-                          ? 'cp-lozenge cp-lozenge-changed'
-                          : report.status === 'NO_CHECKPOINT'
-                          ? 'cp-lozenge cp-lozenge-none'
-                          : 'cp-lozenge cp-lozenge-same'
-                      }
-                    >
-                      {liveAnchor.summaryChanged
-                        ? 'Changed'
-                        : report.status === 'NO_CHECKPOINT'
-                        ? 'Live'
-                        : 'Matched'}
-                    </span>
-                  </div>
-                  <div className="cp-row-meta">{liveAnchor.summary}</div>
-                  {showHashes && liveAnchor.capturedSummaryFingerprint && (
-                    <div className="cp-hash">
-                      SHA-256: {liveAnchor.capturedSummaryFingerprint} → {liveAnchor.currentSummaryFingerprint}
+              <>
+                {driftedItems.length > 0 && (
+                  <section className="cp-v7-section" aria-label="Changed items needing review">
+                    <div className="cp-v7-kicker">
+                      Needs review ({driftedItems.length})
                     </div>
-                  )}
-                </div>
-
-                {/* Task Description + Structural ADF Pinpointing */}
-                <div className="cp-row">
-                  <div className="cp-row-top">
-                    <span className="cp-row-label">
-                      Specification ({liveAnchor.adfSections?.length ?? 0} ADF sections)
-                    </span>
-                    <span
-                      className={
-                        liveAnchor.descriptionChanged
-                          ? 'cp-lozenge cp-lozenge-changed'
-                          : report.status === 'NO_CHECKPOINT'
-                          ? 'cp-lozenge cp-lozenge-none'
-                          : 'cp-lozenge cp-lozenge-same'
-                      }
-                    >
-                      {liveAnchor.descriptionChanged
-                        ? 'Changed'
-                        : report.status === 'NO_CHECKPOINT'
-                        ? 'Live'
-                        : 'Matched'}
-                    </span>
-                  </div>
-                  {showHashes && liveAnchor.capturedDescriptionFingerprint && (
-                    <div className="cp-hash">
-                      SHA-256: {liveAnchor.capturedDescriptionFingerprint} → {liveAnchor.currentDescriptionFingerprint}
+                    <div className="cp-v7-list">
+                      {driftedItems.map(renderContextItem)}
                     </div>
-                  )}
-
-                  {Array.isArray(liveAnchor.adfSections) && liveAnchor.adfSections.length > 0 && (
-                    <div className="cp-heatmap-grid" aria-label="ADF structural section status heatmap">
-                      {liveAnchor.adfSections.map((sec, sIdx) => {
-                        const heading = sec.headingText || sec.heading || `Section ${sIdx + 1}`;
-                        const secDrifted = Boolean(
-                          report.structuralDiff?.sectionDiffs?.some(
-                            (sd) => sd.liveHeading === heading || sd.ordinal === sIdx
-                          )
-                        );
-                        const chipCls = secDrifted
-                          ? 'cp-sec-chip cp-sec-chip-changed'
-                          : report.status === 'UNCHANGED' ||
-                            (report.status === 'REVIEW_REQUIRED' && !secDrifted)
-                          ? 'cp-sec-chip cp-sec-chip-same'
-                          : 'cp-sec-chip';
-                        return (
-                          <span className={chipCls} key={`sec-${sIdx}`}>
-                            {secDrifted ? '▲' : '●'} {heading}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {report.structuralDiff &&
-                    (report.structuralDiff.facetChanges?.length > 0 ||
-                      report.structuralDiff.sectionDiffs?.length > 0) && (
-                      <ul className="cp-diff-list">
-                        {report.structuralDiff.facetChanges?.map((fc) => (
-                          <li key={fc.facet}>{fc.label}</li>
-                        ))}
-                        {report.structuralDiff.sectionDiffs?.map((sd, idx) => (
-                          <li key={`sd-${idx}`}>
-                            {sd.changeType === 'sections_removed'
-                              ? `${sd.removedCount} previous section(s) removed`
-                              : sd.changeType === 'section_added'
-                              ? `New section added: "${sd.liveHeading}"`
-                              : `Section "${sd.liveHeading}" modified (${sd.capturedBodyShort} → ${sd.currentBodyShort})`}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-
-                  {showDescriptions && (
-                    <pre className="cp-preview">{liveAnchor.descriptionPreview}</pre>
-                  )}
-                </div>
-
-                {/* Parent Epic / Story (if present) */}
-                {liveParent && (
-                  <div className="cp-row">
-                    <div className="cp-row-top">
-                      <span className="cp-row-label">
-                        <span>Parent Epic / Story:</span>
-                        {liveParent.key ? (
-                          <button
-                            type="button"
-                            className="cp-btn-link"
-                            onClick={() => handleOpenIssue(liveParent.key)}
-                          >
-                            {liveParent.key}
-                          </button>
-                        ) : (
-                          <span>#{liveParent.id}</span>
-                        )}
-                        <span className="cp-lozenge cp-lozenge-none">{liveParent.statusName}</span>
-                      </span>
-                      <div className="cp-tag-list">
-                        {(liveAnchor.parentLinkChanged || liveParent.isNewSinceCheckpoint) && (
-                          <span className="cp-lozenge cp-lozenge-changed">Parent re-linked</span>
-                        )}
-                        {liveParent.changedFields?.map((f) => (
-                          <span className="cp-lozenge cp-lozenge-changed" key={f}>
-                            {f} changed
-                          </span>
-                        ))}
-                        {!liveAnchor.parentLinkChanged &&
-                          !liveParent.isNewSinceCheckpoint &&
-                          (!liveParent.changedFields || liveParent.changedFields.length === 0) &&
-                          report.status !== 'NO_CHECKPOINT' && (
-                            <span className="cp-lozenge cp-lozenge-same">Matched</span>
-                          )}
-                      </div>
-                    </div>
-                    <div className="cp-row-meta">{liveParent.summary}</div>
-                  </div>
+                  </section>
                 )}
 
-                {/* Direct Subtasks (if present) */}
-                {liveSubtasks.length > 0 && (
-                  <>
-                    <div className="cp-row">
-                      <div className="cp-row-top">
-                        <span className="cp-row-label">
-                          Direct subtasks ({liveSubtasks.length}/{report.scope?.maxSubtasks ?? 10})
-                        </span>
-                        <span
-                          className={
-                            liveAnchor.subtaskSetChanged
-                              ? 'cp-lozenge cp-lozenge-changed'
-                              : report.status === 'NO_CHECKPOINT'
-                              ? 'cp-lozenge cp-lozenge-none'
-                              : 'cp-lozenge cp-lozenge-same'
-                          }
-                        >
-                          {liveAnchor.subtaskSetChanged
-                            ? 'Set changed'
-                            : report.status === 'NO_CHECKPOINT'
-                            ? 'Live'
-                            : 'Tracked'}
-                        </span>
-                      </div>
+                {driftedItems.length > 0 && steadyItems.length > 0 ? (
+                  <details className="cp-v7-disclosure">
+                    <summary>
+                      ▸ {steadyItems.length} unchanged item{steadyItems.length === 1 ? '' : 's'}
+                    </summary>
+                    <div className="cp-v7-list">
+                      {steadyItems.map(renderContextItem)}
                     </div>
-                    {liveSubtasks.map((st) => {
-                      const subDrifted = st.isNewSinceCheckpoint || st.changedFields?.length > 0;
-                      return (
-                        <div className="cp-row" key={`sub-row-${st.id}`}>
-                          <div className="cp-row-top">
-                            <span className="cp-row-label">
-                              {st.key ? (
-                                <button
-                                  type="button"
-                                  className="cp-btn-link"
-                                  onClick={() => handleOpenIssue(st.key)}
-                                >
-                                  {st.key}
-                                </button>
-                              ) : (
-                                <span>Subtask #{st.id}</span>
-                              )}
-                              <span className="cp-lozenge cp-lozenge-none">{st.statusName}</span>
-                            </span>
-                            <div className="cp-tag-list">
-                              {st.isNewSinceCheckpoint && (
-                                <span className="cp-lozenge cp-lozenge-changed">New subtask</span>
-                              )}
-                              {st.changedFields?.map((f) => (
-                                <span className="cp-lozenge cp-lozenge-changed" key={f}>
-                                  {f} changed
-                                </span>
-                              ))}
-                              {!subDrifted && report.status !== 'NO_CHECKPOINT' && (
-                                <span className="cp-lozenge cp-lozenge-same">Matched</span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="cp-row-meta">{st.summary}</div>
-                        </div>
-                      );
-                    })}
-                  </>
-                )}
-
-                {/* Linked Confluence Specification Pages + AST Section Diffs */}
-                <div className="cp-row">
-                  <div className="cp-row-top">
-                    <span className="cp-row-label">
-                      Linked Confluence specs ({liveConf.length}/{report.scope?.maxConfluencePages ?? 10})
-                    </span>
-                    <span
-                      className={
-                        liveAnchor.confluenceSetChanged
-                          ? 'cp-lozenge cp-lozenge-changed'
-                          : liveConf.length === 0
-                          ? 'cp-lozenge cp-lozenge-none'
-                          : report.status === 'NO_CHECKPOINT'
-                          ? 'cp-lozenge cp-lozenge-info'
-                          : 'cp-lozenge cp-lozenge-same'
-                      }
-                    >
-                      {liveAnchor.confluenceSetChanged
-                        ? 'Set changed'
-                        : liveConf.length === 0
-                        ? 'None linked'
-                        : report.status === 'NO_CHECKPOINT'
-                        ? 'Discovered'
-                        : 'Tracked'}
-                    </span>
-                  </div>
-                  <div className="cp-row-meta">
-                    Auto-discovers Confluence pages via remote links and ADF Smart Links (tracks version + AST sections).
-                  </div>
-                </div>
-
-                {liveConf.map((pg) => {
-                  const hasConfDrift = pg.isNewSinceCheckpoint || pg.changedBadges?.length > 0;
-                  return (
-                    <div className="cp-row" key={`conf-row-${pg.id}`}>
-                      <div className="cp-row-top">
-                        <span className="cp-row-label">
-                          {pg.webui ? (
-                            <button
-                              type="button"
-                              className="cp-btn-link"
-                              onClick={() => handleOpenConfluence(pg.webui)}
-                            >
-                              Confluence #{pg.id}
-                            </button>
-                          ) : (
-                            <span className="cp-key-pill">Confluence #{pg.id}</span>
-                          )}
-                          <span className="cp-lozenge cp-lozenge-info">
-                            v{pg.versionNumber}
-                            {pg.adfSectionCount > 0 ? ` · ${pg.adfSectionCount} ADF sec` : ''}
-                          </span>
-                        </span>
-                        <div className="cp-tag-list">
-                          {pg.isNewSinceCheckpoint && (
-                            <span className="cp-lozenge cp-lozenge-changed">New spec link</span>
-                          )}
-                          {pg.changedBadges?.map((b) => (
-                            <span className="cp-lozenge cp-lozenge-changed" key={b}>
-                              {b}
-                            </span>
-                          ))}
-                          {!hasConfDrift && report.status !== 'NO_CHECKPOINT' && (
-                            <span className="cp-lozenge cp-lozenge-same">Version matched</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="cp-row-meta">{pg.title}</div>
-                      {pg.structuralDiff &&
-                        (pg.structuralDiff.facetChanges?.length > 0 ||
-                          pg.structuralDiff.sectionDiffs?.length > 0) && (
-                          <ul className="cp-diff-list">
-                            {pg.structuralDiff.facetChanges?.map((fc) => (
-                              <li key={fc.facet}>Confluence {fc.label}</li>
-                            ))}
-                            {pg.structuralDiff.sectionDiffs?.map((sd, idx) => (
-                              <li key={`csd-${idx}`}>
-                                {sd.changeType === 'sections_removed'
-                                  ? `Confluence: ${sd.removedCount} section(s) removed`
-                                  : sd.changeType === 'section_added'
-                                  ? `Confluence section added: "${sd.liveHeading}"`
-                                  : `Confluence section "${sd.liveHeading}" modified`}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
+                  </details>
+                ) : steadyItems.length > 0 ? (
+                  <section className="cp-v7-section" aria-label="Monitored context items">
+                    <div className="cp-v7-kicker">
+                      {report.status === 'NO_CHECKPOINT'
+                        ? `Will monitor (${steadyItems.length})`
+                        : `Monitored context (${steadyItems.length})`}
                     </div>
-                  );
-                })}
-
-                {/* Direct Blocking Jira Set */}
-                <div className="cp-row">
-                  <div className="cp-row-top">
-                    <span className="cp-row-label">
-                      Direct blocking Jira set ({liveDeps.length}/{report.scope?.maxDependencies ?? 10})
-                    </span>
-                    <span
-                      className={
-                        liveAnchor.dependencySetChanged
-                          ? 'cp-lozenge cp-lozenge-changed'
-                          : report.status === 'CANNOT_VERIFY'
-                          ? 'cp-lozenge cp-lozenge-unknown'
-                          : report.status === 'NO_CHECKPOINT'
-                          ? 'cp-lozenge cp-lozenge-none'
-                          : 'cp-lozenge cp-lozenge-same'
-                      }
-                    >
-                      {liveAnchor.dependencySetChanged
-                        ? 'Set changed'
-                        : report.status === 'CANNOT_VERIFY'
-                        ? 'Incomplete'
-                        : report.status === 'NO_CHECKPOINT'
-                        ? 'Live'
-                        : 'Matched'}
-                    </span>
-                  </div>
-                  <div className="cp-row-meta">
-                    Covers readable direct &ldquo;blocks / is blocked by&rdquo; links only.
-                    {report.scope?.ignoredNonBlockingCount > 0
-                      ? ` (${report.scope.ignoredNonBlockingCount} non-blocking link(s) excluded by design.)`
-                      : ''}
-                  </div>
-                </div>
-
-                {liveDeps.map((dep) => {
-                  const hasChanges = dep.isNewSinceCheckpoint || dep.changedFields?.length > 0;
-                  return (
-                    <div className="cp-row" key={dep.id}>
-                      <div className="cp-row-top">
-                        <span className="cp-row-label">
-                          {dep.key ? (
-                            <button
-                              type="button"
-                              className="cp-btn-link"
-                              onClick={() => handleOpenIssue(dep.key)}
-                            >
-                              {dep.key}
-                            </button>
-                          ) : (
-                            <span>Issue #{dep.id}</span>
-                          )}
-                          <span className="cp-row-meta">({dep.direction})</span>
-                          <span className="cp-lozenge cp-lozenge-none">{dep.statusName}</span>
-                        </span>
-
-                        <div className="cp-tag-list">
-                          {dep.isNewSinceCheckpoint && (
-                            <span className="cp-lozenge cp-lozenge-changed">New link</span>
-                          )}
-                          {dep.changedFields?.map((f) => (
-                            <span className="cp-lozenge cp-lozenge-changed" key={f}>
-                              {f} changed
-                            </span>
-                          ))}
-                          {!hasChanges && report.status !== 'NO_CHECKPOINT' && (
-                            <span className="cp-lozenge cp-lozenge-same">Matched</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="cp-row-meta">{dep.summary}</div>
-                      {showDescriptions && (
-                        <pre className="cp-preview">{dep.descriptionPreview}</pre>
-                      )}
+                    <div className="cp-v7-list">
+                      {steadyItems.map(renderContextItem)}
                     </div>
-                  );
-                })}
-              </section>
+                  </section>
+                ) : null}
+              </>
             )}
 
             {activeTab === 'topology' && (
-              <section className="cp-section" aria-label="Connected context topology">
-                <div className="cp-section-header">
-                  <span>Connected Work &amp; Spec Readiness Topology</span>
-                  <span className="cp-hash">5-Tier Deterministic Graph</span>
-                </div>
+              <section className="cp-v7-section" aria-label="Connected context topology">
+                <div className="cp-v7-kicker">Connected work &amp; specification graph</div>
                 {liveAnchor ? (
                   <ConnectedTopologySvg
                     report={report}
@@ -1414,42 +1215,37 @@ export default function App({
                     onOpenConfluence={handleOpenConfluence}
                   />
                 ) : (
-                  <div className="cp-row">
-                    <span className="cp-row-meta">
-                      Live topology cannot be rendered when anchor context is unavailable.
-                    </span>
+                  <div className="cp-v7-item-sub">
+                    Live topology cannot be rendered when anchor context is unavailable.
                   </div>
                 )}
               </section>
             )}
 
             {activeTab === 'handoff' && (
-              <section className="cp-section" aria-label="Agent handoff and PR verification receipt">
-                <div className="cp-section-header">
-                  <span>Merkle SHA-256 CI Receipt &amp; Coding Agent Handoff</span>
-                  {report.merkle?.receiptId && (
-                    <span className="cp-hash">{report.merkle.receiptId}</span>
-                  )}
-                </div>
-
+              <section className="cp-v7-proof-stack" aria-label="Cryptographic proof and agent handoff">
                 {report.merkle && (
-                  <div className="cp-row">
+                  <div className="cp-v7-section">
+                    <div className="cp-v7-header">
+                      <span className="cp-v7-kicker">SHA-256 Merkle Proof</span>
+                      {report.merkle.receiptId && (
+                        <span className="cp-receipt-pill">{report.merkle.receiptId}</span>
+                      )}
+                    </div>
                     <MerkleTreeDiagram report={report} />
                     <div className="cp-hash">
-                      Baseline Merkle Root: {report.merkle.baselineRoot || '(No baseline captured yet)'}
+                      Baseline Root: {report.merkle.baselineRoot || '(No baseline captured yet)'}
                     </div>
                     <div className="cp-hash">
-                      Live Verified Root: {report.merkle.currentRoot || '—'} ({report.merkle.leafCount} Merkle leaves)
+                      Live Verified Root: {report.merkle.currentRoot || '—'} ({report.merkle.leafCount} leaves)
                     </div>
                   </div>
                 )}
 
                 {report.artifacts?.recoveryDeltaBrief && (
-                  <div className="cp-row">
-                    <div className="cp-row-top">
-                      <span className="cp-row-label">
-                        Incremental Recovery Delta Brief (Re-Align Coding Agent)
-                      </span>
+                  <div className="cp-v7-proof-block">
+                    <div className="cp-v7-header">
+                      <span className="cp-v7-item-title">Incremental Recovery Delta Brief</span>
                       <button
                         type="button"
                         className="cp-btn cp-btn-delta"
@@ -1467,9 +1263,9 @@ export default function App({
                   </div>
                 )}
 
-                <div className="cp-row">
-                  <div className="cp-row-top">
-                    <span className="cp-row-label">1. Coding Agent Handoff Contract (MCP Guardrail Prompt)</span>
+                <div className="cp-v7-proof-block">
+                  <div className="cp-v7-header">
+                    <span className="cp-v7-item-title">Coding Agent Handoff Contract</span>
                     <button
                       type="button"
                       className="cp-btn cp-btn-primary"
@@ -1486,9 +1282,9 @@ export default function App({
                   </pre>
                 </div>
 
-                <div className="cp-row">
-                  <div className="cp-row-top">
-                    <span className="cp-row-label">2. Pull Request &amp; CI Merkle Receipt (`ccp-receipt-v3`)</span>
+                <div className="cp-v7-proof-block">
+                  <div className="cp-v7-header">
+                    <span className="cp-v7-item-title">Pull Request &amp; CI Receipt (`ccp-receipt-v3`)</span>
                     <button
                       type="button"
                       className="cp-btn"
@@ -1505,11 +1301,9 @@ export default function App({
                   </pre>
                 </div>
 
-                <div className="cp-row">
-                  <div className="cp-row-top">
-                    <span className="cp-row-label">
-                      3. External IDE Agent &amp; Offline CI Gate Quick-Start (`SKILL.md` + MCP v2)
-                    </span>
+                <div className="cp-v7-proof-block">
+                  <div className="cp-v7-header">
+                    <span className="cp-v7-item-title">Offline CI &amp; MCP Quick-Start</span>
                     <button
                       type="button"
                       className="cp-btn"
@@ -1525,58 +1319,86 @@ export default function App({
                       Copy CLI Commands
                     </button>
                   </div>
-                  <pre className="cp-preview">{`# 1. Connect Claude Code / Cursor / Codex to Atlassian MCP v2 + skills/context-checkpoint/SKILL.md\nclaude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\n\n# 2. Verify ccp-receipt-v3 Merkle proof offline in Git/CI (zero Jira credentials required)\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
+                  <pre className="cp-preview">{`# 1. Connect coding agent to Atlassian MCP v2\nclaude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\n\n# 2. Verify ccp-receipt-v3 offline in CI (zero Jira credentials)\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
                     issueKey || report.scope?.anchorKey || 'PROJ-123'
                   } --max-age-minutes 120`}</pre>
                 </div>
+
+                <details className="cp-v7-disclosure">
+                  <summary>
+                    ▸ Activity log ({report.auditLog?.length || 0} events)
+                  </summary>
+                  {!report.auditLog || report.auditLog.length === 0 ? (
+                    <div className="cp-v7-item-sub">
+                      No verification events recorded in slot &ldquo;{selectedSlot}&rdquo; yet.
+                    </div>
+                  ) : (
+                    <div className="cp-v7-list">
+                      {report.auditLog.map((ev, idx) => (
+                        <div className="cp-v7-item" key={`aud-${idx}-${ev.at}`}>
+                          <div className="cp-v7-item-body">
+                            <div className="cp-v7-item-title">
+                              <span className="cp-key-pill">{ev.source || 'UI'}</span>
+                              <span>{ev.event}</span>
+                            </div>
+                            <div className="cp-v7-item-sub">
+                              {formatTimestamp(ev.at)}
+                              {ev.driftCount > 0 ? ` · ${ev.driftCount} drifted` : ''}
+                              {ev.merkleShort ? ` · ${ev.merkleShort}` : ''}
+                            </div>
+                          </div>
+                          <span
+                            className={
+                              STATUS_META[ev.status]?.lozengeClass || 'cp-lozenge cp-lozenge-none'
+                            }
+                          >
+                            {ev.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </details>
               </section>
             )}
 
-            {activeTab === 'audit' && (
-              <section className="cp-section" aria-label="Verification audit ledger">
-                <div className="cp-section-header">
-                  <span>Personal Slot Audit Ledger (Slot: {selectedSlot})</span>
-                  <span className="cp-hash">Last {report.auditLog?.length || 0} events</span>
+            <footer className="cp-v7-footer-bar">
+              <span>Zero raw prose stored · Checked live under your Jira permissions</span>
+              {report.status !== 'NO_CHECKPOINT' && (
+                <div className="cp-v7-footer-actions">
+                  {report.status === 'REVIEW_REQUIRED' && (
+                    <button
+                      type="button"
+                      className="cp-v7-btn-ghost"
+                      disabled={isBusy}
+                      onClick={() => loadStatus('recheck', selectedSlot, true)}
+                    >
+                      Re-check
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="cp-v7-btn-ghost"
+                    onClick={() => setShowHashes((v) => !v)}
+                  >
+                    {showHashes ? 'Hide hashes' : 'Hashes'}
+                  </button>
+                  {hasBaseline && (
+                    <button
+                      type="button"
+                      className="cp-v7-btn-ghost"
+                      disabled={isBusy}
+                      onClick={() => setConfirmMode(confirmMode === 'delete' ? null : 'delete')}
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
-                {!report.auditLog || report.auditLog.length === 0 ? (
-                  <div className="cp-row">
-                    <span className="cp-row-meta">
-                      No capture or verification events recorded in slot &ldquo;{selectedSlot}&rdquo; yet.
-                    </span>
-                  </div>
-                ) : (
-                  report.auditLog.map((ev, idx) => (
-                    <div className="cp-row" key={`aud-${idx}-${ev.at}`}>
-                      <div className="cp-row-top">
-                        <span className="cp-row-label">
-                          <span className="cp-key-pill">{ev.source || 'UI'}</span>
-                          <span>{ev.event}</span>
-                        </span>
-                        <span
-                          className={
-                            STATUS_META[ev.status]?.lozengeClass || 'cp-lozenge cp-lozenge-none'
-                          }
-                        >
-                          {ev.status}
-                        </span>
-                      </div>
-                      <div className="cp-row-meta">
-                        {formatTimestamp(ev.at)}
-                        {ev.driftCount > 0 ? ` · ${ev.driftCount} drifted field(s)` : ''}
-                        {ev.merkleShort ? ` · Merkle ${ev.merkleShort}` : ''}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </section>
-            )}
+              )}
+            </footer>
           </>
         )
       )}
-
-      <p className="cp-footnote">
-        Scope excludes comments, attachments, assignee, labels, and timestamps. Historical raw text is never stored.
-      </p>
     </div>
   );
 }

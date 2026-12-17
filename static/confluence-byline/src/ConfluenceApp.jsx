@@ -1,21 +1,8 @@
+// v7.0 Human-First Editorial Confluence Spec Lock Radar (Strict 4/8px Grid · Zero Inline Styles)
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke, view, router } from '@forge/bridge';
 
-const STATUS_BADGE = {
-  UNCHANGED: { label: 'Verified Fresh', cls: 'cp-lozenge cp-lozenge-same' },
-  REVIEW_REQUIRED: { label: 'Drift Detected', cls: 'cp-lozenge cp-lozenge-changed' },
-  CANNOT_VERIFY: { label: 'Cannot Verify', cls: 'cp-lozenge cp-lozenge-unknown' },
-  NO_CHECKPOINT: { label: 'No Lock', cls: 'cp-lozenge cp-lozenge-none' },
-};
-
 const VALID_JIRA_KEY = /^[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}$/i;
-
-function formatTime(iso) {
-  if (!iso || typeof iso !== 'string') return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
-}
 
 export default function ConfluenceApp({
   bridge = { invoke, view, router },
@@ -42,12 +29,10 @@ export default function ConfluenceApp({
       if (res?.ok) {
         setImpact(res);
       } else {
-        setErrorMsg(
-          'Unable to verify locked Jira baselines under your current Confluence and Jira permissions.'
-        );
+        setErrorMsg('Unable to check linked Jira baselines under your current permissions.');
       }
     } catch {
-      setErrorMsg('Unable to reach the Context Checkpoint Confluence resolver.');
+      setErrorMsg('Unable to reach the Context Checkpoint resolver.');
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -76,58 +61,49 @@ export default function ConfluenceApp({
   };
   const items = impact?.items || [];
 
-  const heroClass =
+  const heroBannerClass =
     summary.cannotVerifyCount > 0 && summary.driftedCount === 0
-      ? 'cp-banner cp-banner-unknown'
+      ? 'cp-v7-hero cp-banner-unknown'
       : summary.driftedCount > 0
-      ? 'cp-banner cp-banner-changed'
+      ? 'cp-v7-hero cp-banner-changed'
       : summary.activeLocksCount > 0
-      ? 'cp-banner cp-banner-same'
-      : 'cp-banner cp-banner-none';
+      ? 'cp-v7-hero cp-banner-same'
+      : 'cp-v7-hero cp-banner-none';
 
-  const heroHeadline =
+  const heroTitle =
     summary.activeLocksCount === 0
-      ? 'No Active Jira Agent Baselines Locked to This Spec'
+      ? 'No coding agents locked to this page'
       : summary.driftedCount > 0
-      ? `Blast-Radius Alert: ${summary.driftedCount} Locked Jira Agent Baseline(s) Drifted!`
+      ? `Blast-Radius Alert · ${summary.driftedCount} coding agent${summary.driftedCount === 1 ? '' : 's'} behind this page`
       : summary.cannotVerifyCount > 0
-      ? `${summary.cannotVerifyCount} Linked Baseline(s) Require Permission Verification`
-      : `${summary.activeLocksCount} Active Jira Agent Baseline(s) Verified Against This Page`;
+      ? `${summary.cannotVerifyCount} linked work item${summary.cannotVerifyCount === 1 ? '' : 's'} restricted`
+      : `${summary.activeLocksCount} coding agent${summary.activeLocksCount === 1 ? '' : 's'} locked to this version`;
 
-  const heroBody =
+  const heroSub =
     summary.activeLocksCount === 0
-      ? 'When engineers or coding agents capture a Context Checkpoint on a Jira issue referencing this Confluence page, live lock warnings appear here automatically.'
+      ? 'When an engineer locks a Jira issue linked to this page, live warnings appear here automatically.'
       : summary.driftedCount > 0
-      ? 'Publishing edits to this Confluence specification mutated captured AST section hashes. Linked Jira workflow transitions and CI Merkle gates are held until engineers review and replace their baselines.'
+      ? 'Edits to this page changed sections a coding agent is relying on. Affected Jira transitions are paused until reviewed.'
       : summary.cannotVerifyCount > 0
-      ? 'One or more locked Jira work items could not be verified under your current asUser() permissions. Context Checkpoint fails closed with zero identifier leakage.'
-      : 'All active Jira coding-agent checkpoints linked to this Confluence page match the current page version and structural headings. Editing this page will immediately notify downstream agents.';
+      ? 'One or more linked Jira items cannot be verified under your permissions.'
+      : 'All active Jira locks match this page version. Editing this page will immediately notify downstream work.';
 
   return (
-    <div className="cp-conf-shell" aria-busy={busy}>
-      <header className="cp-topbar">
-        <div className="cp-title-group">
-          <h1 className="cp-title">Context Checkpoint · Spec Lock Radar</h1>
-          <span className="cp-lozenge cp-lozenge-info">Bidirectional Confluence Guard</span>
+    <div className="cp-v7-shell" aria-busy={busy}>
+      <header className="cp-v7-header">
+        <div className="cp-v7-brand">
+          <h1 className="cp-v7-h1">Spec Lock Radar</h1>
+          {impact?.pageId && <span className="cp-v7-meta-line">Page #{impact.pageId}</span>}
         </div>
-        <div className="cp-actions">
-          <button
-            type="button"
-            className="cp-btn cp-btn-primary"
-            disabled={busy}
-            onClick={loadImpact}
-          >
-            {busy ? 'Verifying Locks…' : 'Re-verify Live Locks'}
-          </button>
-        </div>
+        <button
+          type="button"
+          className="cp-btn"
+          disabled={busy}
+          onClick={loadImpact}
+        >
+          {busy ? 'Checking…' : 'Refresh'}
+        </button>
       </header>
-
-      {impact?.checkedAt && (
-        <div className="cp-timestamps">
-          <span>Last live cross-product check: {formatTime(impact.checkedAt)}</span>
-          {impact.pageId && <span>Confluence Page #{impact.pageId}</span>}
-        </div>
-      )}
 
       {errorMsg && (
         <div className="cp-unavailable-box" role="alert">
@@ -137,121 +113,101 @@ export default function ConfluenceApp({
 
       {busy && !impact ? (
         <div className="cp-banner cp-banner-none" role="status">
-          <span className="cp-lozenge cp-lozenge-none">Scanning</span>
-          <p className="cp-banner-text">
-            Checking active Jira coding-agent checkpoints pinned to this Confluence specification…
-          </p>
+          <p className="cp-banner-text">Checking active Jira locks referencing this page…</p>
         </div>
       ) : (
         <>
-          <section className={heroClass} role="status" aria-live="polite">
-            <div className="cp-banner-header">
-              <strong className="cp-hero-heading">{heroHeadline}</strong>
-              {summary.workflowGatesBlockedCount > 0 && (
-                <span className="cp-lozenge cp-lozenge-changed">
-                  {summary.workflowGatesBlockedCount} Jira Transition Gate(s) Blocked
-                </span>
-              )}
+          <section className={heroBannerClass} role="status" aria-live="polite">
+            <div className="cp-v7-hero-copy">
+              <h2 className="cp-v7-hero-title">{heroTitle}</h2>
+              <p className="cp-v7-hero-sub">{heroSub}</p>
             </div>
-            <p className="cp-banner-text">{heroBody}</p>
-          </section>
-
-          <section className="cp-kpi-grid cp-kpi-compact" aria-label="Confluence spec lock metrics">
-            <div className="cp-kpi-card">
-              <span className="cp-kpi-label">Active Agent Locks</span>
-              <span className="cp-kpi-value">{summary.activeLocksCount}</span>
-            </div>
-            <div className="cp-kpi-card cp-kpi-card-same">
-              <span className="cp-kpi-label">Verified Fresh</span>
-              <span className="cp-kpi-value">{summary.freshCount}</span>
-            </div>
-            <div className="cp-kpi-card cp-kpi-card-changed">
-              <span className="cp-kpi-label">Drifted / Blocked</span>
-              <span className="cp-kpi-value">{summary.driftedCount}</span>
-            </div>
-            <div className="cp-kpi-card cp-kpi-card-unknown">
-              <span className="cp-kpi-label">Fail-Closed</span>
-              <span className="cp-kpi-value">{summary.cannotVerifyCount}</span>
-            </div>
+            {summary.workflowGatesBlockedCount > 0 && (
+              <span className="cp-lozenge cp-lozenge-changed">
+                {summary.workflowGatesBlockedCount} Jira gate{summary.workflowGatesBlockedCount === 1 ? '' : 's'} paused
+              </span>
+            )}
           </section>
 
           {items.length > 0 && (
-            <section className="cp-section" aria-label="Locked Jira work items">
-              <div className="cp-section-header">
-                <span>Downstream Jira Baselines Pinned to This Spec</span>
-                <span className="cp-hash">Strict api.asUser() · Zero Plaintext Index</span>
-              </div>
+            <section className="cp-v7-section" aria-label="Affected Jira work items">
+              <div className="cp-v7-kicker">Linked Jira work items</div>
+              <div className="cp-v7-list">
+                {items.map((item, idx) => {
+                  const versionMoved =
+                    item.capturedVersionNumber !== null &&
+                    item.liveVersionNumber !== null &&
+                    item.capturedVersionNumber !== item.liveVersionNumber;
+                  const dotCls =
+                    item.status === 'UNCHANGED'
+                      ? 'cp-dot cp-dot-same cp-v7-item-dot'
+                      : item.status === 'REVIEW_REQUIRED'
+                      ? 'cp-dot cp-dot-changed cp-v7-item-dot'
+                      : 'cp-dot cp-dot-unknown cp-v7-item-dot';
 
-              {items.map((item, idx) => {
-                const badge = STATUS_BADGE[item.status] || STATUS_BADGE.CANNOT_VERIFY;
-                const versionMoved =
-                  item.capturedVersionNumber !== null &&
-                  item.liveVersionNumber !== null &&
-                  item.capturedVersionNumber !== item.liveVersionNumber;
+                  const detailParts = [];
+                  if (item.driftedSections?.length > 0) {
+                    detailParts.push(`Changed: ${item.driftedSections.join(', ')}`);
+                  }
+                  if (item.workflowGateBlocked && item.status !== 'CANNOT_VERIFY') {
+                    detailParts.push('Jira transition paused');
+                  }
+                  if (item.slot) {
+                    detailParts.push(item.slot);
+                  }
 
-                return (
-                  <div className="cp-row" key={`${item.issueKey || 'restricted'}-${item.slot}-${idx}`}>
-                    <div className="cp-row-top">
-                      <span className="cp-row-label">
-                        {item.issueKey ? (
-                          <button
-                            type="button"
-                            className="cp-btn-link"
-                            onClick={() => handleOpenIssue(item.issueKey)}
-                          >
-                            {item.issueKey}
-                          </button>
-                        ) : (
-                          <span className="cp-row-meta">(Restricted Jira work item)</span>
-                        )}
-                        <span className="cp-key-pill">slot: {item.slot}</span>
-                        {item.statusName && (
-                          <span className="cp-lozenge cp-lozenge-none">{item.statusName}</span>
-                        )}
-                      </span>
-                      <div className="cp-tag-list">
-                        <span className={badge.cls}>{badge.label}</span>
-                        {versionMoved && (
+                  return (
+                    <div
+                      className="cp-v7-item"
+                      key={`${item.issueKey || 'restricted'}-${item.slot}-${idx}`}
+                    >
+                      <div className="cp-v7-item-left">
+                        <span className={dotCls} />
+                        <div className="cp-v7-item-body">
+                          <div className="cp-v7-item-title">
+                            {item.issueKey ? (
+                              <button
+                                type="button"
+                                className="cp-btn-link"
+                                onClick={() => handleOpenIssue(item.issueKey)}
+                              >
+                                {item.issueKey}
+                              </button>
+                            ) : (
+                              <span>Restricted Jira work item</span>
+                            )}
+                            <span>{item.summary}</span>
+                          </div>
+                          {detailParts.length > 0 && (
+                            <div className="cp-v7-item-sub">{detailParts.join(' · ')}</div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="cp-v7-item-right">
+                        {versionMoved ? (
                           <span className="cp-lozenge cp-lozenge-changed">
                             Pinned v{item.capturedVersionNumber} → Live v{item.liveVersionNumber}
                           </span>
-                        )}
-                        {!versionMoved && item.capturedVersionNumber !== null && (
-                          <span className="cp-lozenge cp-lozenge-info">
-                            Pinned v{item.capturedVersionNumber}
+                        ) : item.status === 'CANNOT_VERIFY' ? (
+                          <span className="cp-lozenge cp-lozenge-unknown">Restricted</span>
+                        ) : (
+                          <span className="cp-lozenge cp-lozenge-same">
+                            v{item.liveVersionNumber ?? item.capturedVersionNumber} · Matched
                           </span>
-                        )}
-                        {item.workflowGateBlocked && item.status !== 'CANNOT_VERIFY' && (
-                          <span className="cp-lozenge cp-lozenge-changed">Workflow Gate Blocked</span>
                         )}
                       </div>
                     </div>
-
-                    <div className="cp-row-meta">{item.summary}</div>
-
-                    {item.driftedSections?.length > 0 && (
-                      <div className="cp-diff-list">
-                        Mutated Confluence section(s):{' '}
-                        {item.driftedSections.map((s) => `"${s}"`).join(', ')}
-                      </div>
-                    )}
-
-                    {item.receiptId && (
-                      <div className="cp-hash">
-                        Receipt: {item.receiptId} · Captured {formatTime(item.capturedAt)}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </section>
           )}
         </>
       )}
 
-      <p className="cp-footnote">
-        Reverse lock index stores only numeric entity IDs and version numbers under your salted SHA-256 ownerHash. Zero ticket or page text is persisted.
-      </p>
+      <div className="cp-v7-meta-line">
+        <span>Zero confidential prose stored · Checked live under your permissions</span>
+      </div>
     </div>
   );
 }

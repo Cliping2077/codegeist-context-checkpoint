@@ -1,21 +1,15 @@
+// v7.0 Human-First Linear-Style Project Context Drift Radar (Strict 4/8px Grid · Zero Inline Styles)
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke, view, router } from '@forge/bridge';
 
-const STATUS_BADGE = {
-  UNCHANGED: { label: 'Unchanged', cls: 'cp-lozenge cp-lozenge-same' },
-  REVIEW_REQUIRED: { label: 'Review required', cls: 'cp-lozenge cp-lozenge-changed' },
-  CANNOT_VERIFY: { label: 'Cannot verify', cls: 'cp-lozenge cp-lozenge-unknown' },
-  NO_CHECKPOINT: { label: 'No checkpoint', cls: 'cp-lozenge cp-lozenge-none' },
+const STATUS_META = {
+  UNCHANGED: { label: 'Up to date', cls: 'cp-lozenge cp-lozenge-same', dot: 'cp-dot cp-dot-same' },
+  REVIEW_REQUIRED: { label: 'Needs review', cls: 'cp-lozenge cp-lozenge-changed', dot: 'cp-dot cp-dot-changed' },
+  CANNOT_VERIFY: { label: 'Restricted', cls: 'cp-lozenge cp-lozenge-unknown', dot: 'cp-dot cp-dot-unknown' },
+  NO_CHECKPOINT: { label: 'Unlocked', cls: 'cp-lozenge cp-lozenge-none', dot: 'cp-dot cp-dot-none' },
 };
 
 const VALID_JIRA_KEY = /^[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}$/i;
-
-function formatTime(iso) {
-  if (!iso || typeof iso !== 'string') return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
-}
 
 async function copyTextSafe(text) {
   if (!text) return false;
@@ -30,44 +24,46 @@ async function copyTextSafe(text) {
   if (typeof document !== 'undefined') {
     const ta = document.createElement('textarea');
     ta.value = text;
-    ta.setAttribute('readonly', 'readonly');
     ta.className = 'cp-sr-copy';
     document.body.appendChild(ta);
     ta.select();
-    let ok = false;
     try {
-      ok = document.execCommand('copy');
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
     } catch {
-      ok = false;
+      document.body.removeChild(ta);
     }
-    document.body.removeChild(ta);
-    return ok;
   }
   return false;
 }
 
-function FreshnessDonut({ percent = 100, hasDrift = false, hasUnknown = false }) {
+function FreshnessDonut({ percent = 0, hasDrift = false, hasUnknown = false }) {
   const safePct = Math.max(0, Math.min(100, Number(percent) || 0));
-  const circumference = 163.36; // 2 * pi * 26
-  const filled = ((safePct / 100) * circumference).toFixed(1);
-  const arcCls = hasUnknown && safePct < 100
-    ? 'cp-ring-arc-unknown'
-    : hasDrift || safePct < 100
-    ? 'cp-ring-arc-changed'
-    : 'cp-ring-arc-same';
+  const r = 20;
+  const circ = 2 * Math.PI * r;
+  const dash = (safePct / 100) * circ;
+  const arcClass =
+    safePct === 100
+      ? 'cp-ring-arc-same'
+      : hasUnknown && !hasDrift && safePct === 0
+      ? 'cp-ring-arc-unknown'
+      : hasDrift
+      ? 'cp-ring-arc-changed'
+      : 'cp-ring-arc-same';
 
   return (
-    <svg className="cp-donut-svg" viewBox="0 0 68 68" aria-label={`Freshness ${safePct} percent`}>
-      <circle className="cp-ring-track" cx="34" cy="34" r="26" />
+    <svg className="cp-ring-svg" viewBox="0 0 56 56" role="img" aria-label={`Freshness ${safePct}%`}>
+      <circle cx="28" cy="28" r={r} className="cp-ring-track" />
       <circle
-        className={arcCls}
-        cx="34"
-        cy="34"
-        r="26"
-        strokeDasharray={`${filled} ${circumference}`}
-        transform="rotate(-90 34 34)"
+        cx="28"
+        cy="28"
+        r={r}
+        className={arcClass}
+        strokeDasharray={`${dash.toFixed(1)} ${circ.toFixed(1)}`}
+        transform="rotate(-90 28 28)"
       />
-      <text className="cp-donut-label" x="34" y="34">
+      <text x="28" y="29" className="cp-ring-label">
         {safePct}%
       </text>
     </svg>
@@ -94,33 +90,25 @@ export default function ProjectApp({
     }
   }, [bridge]);
 
-  const runExclusive = useCallback(async (fn) => {
+  const runSweep = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setErrorMsg(null);
     try {
-      await fn();
+      const res = await bridge.invoke('sweepProject', {});
+      if (res?.ok) {
+        setData(res);
+      } else {
+        setErrorMsg('Unable to sweep project checkpoints under your current permissions.');
+      }
     } catch {
-      setErrorMsg('Failed to contact the Context Drift Radar Forge resolver.');
+      setErrorMsg('Unable to reach the Project Drift Radar resolver.');
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
-  }, []);
-
-  const runSweep = useCallback(
-    () =>
-      runExclusive(async () => {
-        const res = await bridge.invoke('sweepProject', {});
-        if (res?.ok) {
-          setData(res);
-        } else {
-          setErrorMsg('Unable to sweep project checkpoints under your current Jira permissions.');
-        }
-      }),
-    [bridge, runExclusive]
-  );
+  }, [bridge]);
 
   useEffect(() => {
     if (!initialData) {
@@ -128,41 +116,60 @@ export default function ProjectApp({
     }
   }, [initialData, runSweep]);
 
-  const handleCaptureSingle = (issueKey) =>
-    runExclusive(async () => {
+  const handleQuickCapture = async (e) => {
+    e.preventDefault();
+    const cleaned = quickKey.trim().toUpperCase();
+    if (!VALID_JIRA_KEY.test(cleaned) || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
       const res = await bridge.invoke('captureIssueFromRadar', {
-        issueKey,
+        issueKey: cleaned,
         slot: 'default',
-        confirmReplace: false,
       });
       if (res?.ok) {
-        setData(res);
         setQuickKey('');
-        setCopiedMsg(`Captured baseline for ${issueKey} (slot: default).`);
-        setTimeout(() => setCopiedMsg(null), 3000);
+        inFlight.current = false;
+        await runSweep();
       } else {
-        setErrorMsg(res?.message || `Could not capture baseline for ${issueKey}.`);
+        setErrorMsg(`Could not lock ${cleaned} (${res?.errorCode || 'unavailable'}).`);
+        inFlight.current = false;
+        setBusy(false);
       }
-    });
+    } catch {
+      setErrorMsg(`Could not lock ${cleaned}.`);
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
 
-  const handleBatchCaptureAll = () => {
+  const handleBatchCaptureAll = async () => {
     const keys = (data?.untrackedItems || []).map((u) => u.issueKey).filter(Boolean);
-    if (keys.length === 0) return;
-    runExclusive(async () => {
+    if (!keys.length || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
       const res = await bridge.invoke('batchCaptureUntracked', {
         issueKeys: keys,
         slot: 'default',
       });
       if (res?.ok) {
-        setData(res);
-        setCopiedMsg(
-          `Batch captured ${res.batchCapturedCount ?? keys.length} active project baseline(s).`
-        );
+        setCopiedMsg(`Locked ${res.capturedCount} active issues in this project.`);
         setTimeout(() => setCopiedMsg(null), 3000);
+        inFlight.current = false;
+        await runSweep();
       } else {
-        setErrorMsg('Batch capture could not complete under current permissions.');
+        setErrorMsg('Batch lock failed under your current permissions.');
+        inFlight.current = false;
+        setBusy(false);
       }
-    });
+    } catch {
+      setErrorMsg('Batch lock failed.');
+      inFlight.current = false;
+      setBusy(false);
+    }
   };
 
   const handleOpenIssue = (key) => {
@@ -176,7 +183,7 @@ export default function ProjectApp({
     if (!data?.markdownReport) return;
     const ok = await copyTextSafe(data.markdownReport);
     if (ok) {
-      setCopiedMsg('Copied Sprint Context Readiness Markdown report to clipboard.');
+      setCopiedMsg('Copied sprint readiness report to clipboard.');
       setTimeout(() => setCopiedMsg(null), 2500);
     } else {
       setShowMarkdown(true);
@@ -203,14 +210,12 @@ export default function ProjectApp({
   });
 
   return (
-    <div className="cp-radar-shell" aria-busy={busy}>
-      <header className="cp-topbar">
-        <div className="cp-title-group">
-          <h1 className="cp-radar-title">Context Drift Radar</h1>
+    <div className="cp-v7-radar" aria-busy={busy}>
+      <header className="cp-v7-header">
+        <div className="cp-v7-brand">
+          <h1 className="cp-v7-h1-lg">Context Drift Radar</h1>
           {summary?.projectKey && <span className="cp-key-pill">Project: {summary.projectKey}</span>}
-          <span className="cp-lozenge cp-lozenge-info">Personal Scope (asUser)</span>
         </div>
-
         <div className="cp-actions">
           <button
             type="button"
@@ -218,7 +223,7 @@ export default function ProjectApp({
             disabled={busy}
             onClick={runSweep}
           >
-            {busy ? 'Sweeping Live Context…' : 'Sweep & Re-verify All'}
+            {busy ? 'Checking…' : 'Refresh all'}
           </button>
           {untrackedItems.length > 0 && (
             <button
@@ -227,7 +232,7 @@ export default function ProjectApp({
               disabled={busy}
               onClick={handleBatchCaptureAll}
             >
-              Batch Capture {untrackedItems.length} Untracked
+              Lock {untrackedItems.length} untracked
             </button>
           )}
           <button
@@ -236,27 +241,10 @@ export default function ProjectApp({
             disabled={!data?.markdownReport}
             onClick={handleCopyReport}
           >
-            Copy Readiness Report
-          </button>
-          <button
-            type="button"
-            className="cp-btn"
-            disabled={!data?.markdownReport}
-            onClick={() => setShowMarkdown((v) => !v)}
-          >
-            {showMarkdown ? 'Hide Markdown' : 'Preview Markdown'}
+            Copy report
           </button>
         </div>
       </header>
-
-      {summary && (
-        <div className="cp-timestamps">
-          <span>Last live sweep: {formatTime(summary.sweptAt)}</span>
-          <span>
-            Verifies tracked Jira issues, parent/subtasks, direct blockers, and linked Confluence AST specs in parallel.
-          </span>
-        </div>
-      )}
 
       {errorMsg && (
         <div className="cp-unavailable-box" role="alert">
@@ -271,235 +259,163 @@ export default function ProjectApp({
       )}
 
       {summary && (
-        <section className="cp-kpi-grid" aria-label="Project context health summary">
-          <div className="cp-kpi-card cp-kpi-card-hero">
-            <FreshnessDonut
-              percent={summary.freshnessRatePercent}
-              hasDrift={summary.reviewRequiredCount > 0}
-              hasUnknown={summary.cannotVerifyCount > 0}
-            />
-            <div className="cp-kpi-stack">
-              <span className="cp-kpi-label">Sprint Freshness</span>
-              <span className="cp-kpi-value">{summary.totalTracked} Tracked</span>
-              <span className="cp-row-meta">
-                {untrackedItems.length} untracked discovered via JQL
+        <section className="cp-v7-stat-bar" aria-label="Project context health summary">
+          <FreshnessDonut
+            percent={summary.freshnessRatePercent}
+            hasDrift={summary.reviewRequiredCount > 0}
+            hasUnknown={summary.cannotVerifyCount > 0}
+          />
+          <div className="cp-v7-stat-group">
+            <div className="cp-v7-stat">
+              <span className="cp-v7-stat-num">{summary.totalTracked}</span>
+              <span className="cp-v7-stat-lbl">Tracked issues</span>
+            </div>
+            <div className="cp-v7-stat">
+              <span className="cp-v7-stat-num">{summary.unchangedCount}</span>
+              <span className="cp-v7-stat-lbl">
+                <span className="cp-dot cp-dot-same" /> Up to date
               </span>
             </div>
-          </div>
-          <div className="cp-kpi-card cp-kpi-card-same">
-            <span className="cp-kpi-label">Verified Fresh</span>
-            <span className="cp-kpi-value">{summary.unchangedCount}</span>
-            <span className="cp-row-meta">Merkle roots matched · Workflow &amp; CI Ready</span>
-          </div>
-          <div className="cp-kpi-card cp-kpi-card-changed">
-            <span className="cp-kpi-label">Review Required (Drifted)</span>
-            <span className="cp-kpi-value">{summary.reviewRequiredCount}</span>
-            <span className="cp-row-meta">ADF section, hierarchy, blocker, or Confluence drift</span>
-          </div>
-          <div className="cp-kpi-card cp-kpi-card-unknown">
-            <span className="cp-kpi-label">Cannot Verify / Expired</span>
-            <span className="cp-kpi-value">{summary.cannotVerifyCount}</span>
-            <span className="cp-row-meta">Fail-closed asUser() permission or TTL guard</span>
+            <div className="cp-v7-stat">
+              <span className="cp-v7-stat-num">{summary.reviewRequiredCount}</span>
+              <span className="cp-v7-stat-lbl">
+                <span className="cp-dot cp-dot-changed" /> Needs review
+              </span>
+            </div>
+            <div className="cp-v7-stat">
+              <span className="cp-v7-stat-num">{summary.cannotVerifyCount}</span>
+              <span className="cp-v7-stat-lbl">
+                <span className="cp-dot cp-dot-unknown" /> Restricted
+              </span>
+            </div>
           </div>
         </section>
       )}
 
-      <div className="cp-slotbar" role="toolbar" aria-label="Filter and quick capture">
-        <div className="cp-slot-pills">
+      <div className="cp-v7-toolbar" role="toolbar" aria-label="Filter and lock">
+        <div className="cp-v7-toolbar-left">
+          <div className="cp-v7-seg">
+            {[
+              ['ALL', `All (${allItems.length})`],
+              ['REVIEW_REQUIRED', `Needs review (${summary?.reviewRequiredCount ?? 0})`],
+              ['CANNOT_VERIFY', `Restricted (${summary?.cannotVerifyCount ?? 0})`],
+              ['UNCHANGED', `Up to date (${summary?.unchangedCount ?? 0})`],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={filter === key ? 'cp-v7-seg-btn cp-v7-seg-active' : 'cp-v7-seg-btn'}
+                onClick={() => setFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <input
             type="text"
             className="cp-search-input"
-            placeholder="Search issue, slot, section, or receipt…"
+            placeholder="Filter issues…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Search tracked checkpoints"
           />
-          <span className="cp-row-meta">Filter:</span>
-          {[
-            ['ALL', `All (${allItems.length})`],
-            ['REVIEW_REQUIRED', `Review Required (${summary?.reviewRequiredCount ?? 0})`],
-            ['CANNOT_VERIFY', `Cannot Verify (${summary?.cannotVerifyCount ?? 0})`],
-            ['UNCHANGED', `Unchanged (${summary?.unchangedCount ?? 0})`],
-          ].map(([code, label]) => (
-            <button
-              key={code}
-              type="button"
-              className={filter === code ? 'cp-slot-btn cp-slot-btn-active' : 'cp-slot-btn'}
-              onClick={() => setFilter(code)}
-            >
-              {label}
-            </button>
-          ))}
         </div>
 
-        <div className="cp-actions">
+        <form className="cp-actions" onSubmit={handleQuickCapture}>
           <input
             type="text"
             className="cp-input"
-            placeholder={summary?.projectKey ? `${summary.projectKey}-1` : 'PROJ-1'}
+            placeholder={summary?.projectKey ? `${summary.projectKey}-12` : 'PROJ-12'}
             value={quickKey}
             onChange={(e) => setQuickKey(e.target.value)}
-            aria-label="Quick capture issue key"
+            aria-label="Issue key to lock"
           />
           <button
-            type="button"
+            type="submit"
             className="cp-btn"
             disabled={busy || !VALID_JIRA_KEY.test(quickKey.trim())}
-            onClick={() => handleCaptureSingle(quickKey.trim().toUpperCase())}
           >
-            Quick Capture Baseline
+            Lock issue
           </button>
-        </div>
+        </form>
       </div>
 
       {showMarkdown && data?.markdownReport && (
-        <section className="cp-section">
-          <div className="cp-section-header">
-            <span>Sprint / Release Context Readiness Report (Markdown)</span>
-          </div>
-          <div className="cp-row">
-            <pre className="cp-preview">{data.markdownReport}</pre>
-          </div>
-        </section>
+        <pre className="cp-preview">{data.markdownReport}</pre>
       )}
 
-      <div className="cp-table-wrap">
-        <table className="cp-table">
-          <thead>
-            <tr>
-              <th>Tracked Work Item</th>
-              <th>Slot</th>
-              <th>Verification State</th>
-              <th>Connected Graph</th>
-              <th>Detected Drift / Fail-Closed Reason</th>
-              <th>Merkle Receipt</th>
-            </tr>
-          </thead>
-          <tbody>
-            {busy && !data ? (
-              <tr>
-                <td colSpan={6}>Sweeping tracked project checkpoints under your permissions…</td>
-              </tr>
-            ) : filteredItems.length === 0 ? (
-              <tr>
-                <td colSpan={6}>
-                  No tracked checkpoints match this filter yet. Capture any discovered project issue below in one click, or use{' '}
-                  <code>capture-context-checkpoint</code> via Rovo MCP.
-                </td>
-              </tr>
-            ) : (
-              filteredItems.map((it, idx) => {
-                const badge = STATUS_BADGE[it.status] || STATUS_BADGE.CANNOT_VERIFY;
-                return (
-                  <tr key={`${it.issueKey || 'restricted'}-${it.slot}-${idx}`}>
-                    <td>
-                      <div className="cp-row-label">
-                        {it.issueKey ? (
+      {busy && !data ? (
+        <div className="cp-banner cp-banner-none" role="status">
+          <p className="cp-banner-text">Checking tracked issues in this project…</p>
+        </div>
+      ) : filteredItems.length === 0 ? (
+        <div className="cp-banner cp-banner-none">
+          <p className="cp-banner-text">
+            {allItems.length === 0
+              ? 'No issues locked in this project yet. Open any issue or enter a key above to start.'
+              : 'No issues match your current filter.'}
+          </p>
+        </div>
+      ) : (
+        <section className="cp-v7-section" aria-label="Tracked issues">
+          <div className="cp-v7-list">
+            {filteredItems.map((item, idx) => {
+              const st = STATUS_META[item.status] || STATUS_META.CANNOT_VERIFY;
+              const changeSummary =
+                item.status === 'CANNOT_VERIFY'
+                  ? 'Permission check failed closed · linked context unavailable under your permissions'
+                  : item.changes?.length > 0
+                  ? item.changes
+                      .map((c) =>
+                        c.detail
+                          ? `${c.sourceKey || 'Spec'} (${c.detail})`
+                          : `${c.sourceKey || item.issueKey} ${c.field} changed`
+                      )
+                      .join(' · ')
+                  : 'All scoped Jira & Confluence checks match';
+
+              return (
+                <div className="cp-v7-item" key={`${item.issueKey || 'redacted'}-${item.slot}-${idx}`}>
+                  <div className="cp-v7-item-left">
+                    <span className={`${st.dot} cp-v7-item-dot`} />
+                    <div className="cp-v7-item-body">
+                      <div className="cp-v7-item-title">
+                        {item.issueKey ? (
                           <button
                             type="button"
                             className="cp-btn-link"
-                            onClick={() => handleOpenIssue(it.issueKey)}
+                            onClick={() => handleOpenIssue(item.issueKey)}
                           >
-                            {it.issueKey}
+                            {item.issueKey}
                           </button>
                         ) : (
-                          <span className="cp-key-pill">Restricted</span>
+                          <span>Restricted issue</span>
                         )}
-                        {it.statusName && (
-                          <span className="cp-lozenge cp-lozenge-none">{it.statusName}</span>
-                        )}
+                        <span>{item.summary}</span>
+                        <span className="cp-key-pill">{item.slot}</span>
                       </div>
-                      <div className="cp-row-meta">{it.summary}</div>
-                    </td>
-                    <td>
-                      <span className="cp-key-pill">{it.slot}</span>
-                      <div className="cp-row-meta">{formatTime(it.capturedAt)}</div>
-                    </td>
-                    <td>
-                      <span className={badge.cls}>{badge.label}</span>
-                    </td>
-                    <td>
-                      <div className="cp-row-meta">
-                        {it.blockingCount} blocker(s) · {it.subtaskCount || 0} subtask(s) · {it.confluenceCount} Confluence spec(s)
+                      <div className="cp-v7-item-sub">
+                        {changeSummary}
+                        {item.structuralSectionChanges?.length > 0
+                          ? ` · Section: ${item.structuralSectionChanges.join(', ')}`
+                          : ''}
                       </div>
-                    </td>
-                    <td>
-                      {it.changes?.length > 0 ? (
-                        <div className="cp-tag-list">
-                          {it.changes.map((c, cIdx) => (
-                            <span className="cp-lozenge cp-lozenge-changed" key={cIdx}>
-                              {c.sourceKey ? `${c.sourceKey}: ` : ''}
-                              {c.detail || `${c.field} changed`}
-                            </span>
-                          ))}
-                        </div>
-                      ) : it.reasonCodes?.length > 0 ? (
-                        <span className="cp-hash">{it.reasonCodes.join(', ')}</span>
-                      ) : (
-                        <span className="cp-row-meta">All scoped fingerprints match</span>
-                      )}
-                      {it.structuralSectionChanges?.length > 0 && (
-                        <div className="cp-row-meta">
-                          ADF sections: {it.structuralSectionChanges.join(', ')}
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <span className="cp-hash">{it.receiptId || '—'}</span>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {untrackedItems.length > 0 && (
-        <section className="cp-section" aria-label="Discovered untracked project work items">
-          <div className="cp-section-header">
-            <span>Discovered Active Project Work Items (No Baseline Yet: {untrackedItems.length})</span>
-            <span className="cp-hash">Live JQL Auto-Discovery via asUser()</span>
+                    </div>
+                  </div>
+                  <div className="cp-v7-item-right">
+                    <span className={st.cls}>{st.label}</span>
+                    {item.receiptId && <span className="cp-hash">{item.receiptId}</span>}
+                  </div>
+                </div>
+              );
+            })}
           </div>
-          {untrackedItems.map((u) => (
-            <div className="cp-row" key={u.anchorId}>
-              <div className="cp-row-top">
-                <span className="cp-row-label">
-                  <button
-                    type="button"
-                    className="cp-btn-link"
-                    onClick={() => handleOpenIssue(u.issueKey)}
-                  >
-                    {u.issueKey}
-                  </button>
-                  {u.statusName && (
-                    <span className="cp-lozenge cp-lozenge-none">{u.statusName}</span>
-                  )}
-                  {u.parentKey && (
-                    <span className="cp-row-meta">(Parent: {u.parentKey})</span>
-                  )}
-                  <span className="cp-row-meta">
-                    · {u.blockingCount} blocker(s) · {u.subtaskCount} subtask(s)
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className="cp-btn"
-                  disabled={busy}
-                  onClick={() => handleCaptureSingle(u.issueKey)}
-                >
-                  Capture Baseline
-                </button>
-              </div>
-              <div className="cp-row-meta">{u.summary}</div>
-            </div>
-          ))}
         </section>
       )}
 
-      <p className="cp-footnote">
-        Privacy invariant: Project Drift Radar stores only numeric issue IDs and slot timestamps in Forge KVS. Live summaries and statuses are fetched on demand via asUser(); restricted items never leak historical titles.
-      </p>
+      <div className="cp-v7-meta-line">
+        <span>Zero confidential prose stored · Checked live under your Jira &amp; Confluence permissions</span>
+      </div>
     </div>
   );
 }
