@@ -15,6 +15,13 @@ test('All client surfaces use the app-specific Forge MCP endpoint',()=>{
   assert.deepEqual(config.mcpServers['context-checkpoint'],{type:'http',url:endpoint});
 });
 test('Quick-start and judge instructions cover per-install enablement and OAuth',()=>{
+  const install=read('docs/INSTALL.md');
+  assert.match(install,/prVerificationReceiptMarkdown/);
+  assert.match(install,/receiptMarkdown/);
+  const manifest=read('manifest.yml').replace(/\s+/g,' ');
+  assert.ok(!manifest.includes('explicitly replaces a team-shared'));
+  assert.ok(manifest.includes('Only personal drafts can be replaced'));
+  assert.ok(manifest.includes('unsigned'));
   for(const p of ['docs/INSTALL.md','static/issue-panel/src/App.jsx','README.md','docs/index.html']){
     const s=read(p);
     for(const phrase of ['Connected apps','Tools','OAuth'])assert.ok(s.includes(phrase),p+' needs '+phrase);

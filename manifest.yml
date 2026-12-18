@@ -101,9 +101,9 @@ modules:
       name: Capture Context Checkpoint
       function: mcp-capture-fn
       actionVerb: CREATE
-      description: Captures or explicitly replaces a team-shared or personal SHA-256
-        context checkpoint for a Jira issue, its direct blocking dependencies,
-        and linked Confluence pages.
+      description: Creates a shared or personal checkpoint for a Jira issue, its
+        direct blocking dependencies and linked Confluence pages. Only personal
+        drafts can be replaced with this tool. Review shared changes in Jira.
       inputs:
         issueKey:
           title: Jira Issue Key
@@ -128,9 +128,9 @@ modules:
       name: Check Context Checkpoint
       function: mcp-check-fn
       actionVerb: GET
-      description: Deterministically checks whether Jira fields, structural ADF
-        sections, direct blocking dependencies, and linked Confluence pages
-        match the active checkpoint, returning a 1-roundtrip Recovery Delta on drift.
+      description: Checks one checkpoint against Jira fields, ADF sections,
+        direct blockers and linked Confluence pages. Returns changes for
+        this slot. Does not evaluate a workflow transition.
       inputs:
         issueKey:
           title: Jira Issue Key
@@ -161,8 +161,9 @@ modules:
       name: Get Handoff Verification Receipt
       function: mcp-receipt-fn
       actionVerb: GET
-      description: Generates a tamper-evident Markdown and SHA-256 Merkle verification
-        receipt for agent handoffs or pull requests.
+      description: Returns an unsigned SHA-256 receipt in prVerificationReceiptMarkdown
+        for handoffs or pull requests. Pass its full text to verify-handoff-receipt
+        as receiptMarkdown to check live evidence.
       inputs:
         issueKey:
           title: Jira Issue Key
@@ -180,8 +181,9 @@ modules:
       name: Verify Handoff Receipt
       function: mcp-verify-receipt-fn
       actionVerb: GET
-      description: Cryptographically verifies a ccp-receipt-v3 SHA-256 Merkle envelope
-        and cross-checks live Jira and Confluence freshness under caller permissions.
+      description: Checks an unsigned ccp-receipt-v3 envelope against live Jira
+        and Confluence evidence and blocking team checkpoints under caller permissions.
+        Does not authenticate the author or authorize a transition.
       inputs:
         issueKey:
           title: Jira Issue Key

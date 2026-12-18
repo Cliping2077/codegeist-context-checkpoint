@@ -1,9 +1,9 @@
 # Technical Scope & Known Limitations (`docs/LIMITATIONS.md`)
 
-**Current release.** Shared capture needs Browse Projects and Edit Issues. Replacing or deleting a shared baseline also requires its creator or a project administrator in the issue panel. Older captures with dependencies may need review after direction-aware hashing. The byline checks access when expanded. Only the Jira validator evaluates the full set of team slots. A single-slot result leaves that decision open. Offline checks validate unsigned receipt structure and freshness. Use live MCP verification to compare against a stored baseline. Changes reverted before a recheck may go undetected.
+**Current release.** Shared capture needs Browse Projects and Edit Issues. Replacing or deleting a shared baseline also requires its creator or a project administrator in the issue panel. Older captures with dependencies may need review after direction-aware hashing. The byline checks access when expanded. A check covers one slot. Receipt verification also checks for other shared checkpoints that need review. The configured Jira validator decides whether the transition passes this gate. Offline checks validate unsigned receipt structure and freshness. Use live MCP verification to compare against a stored baseline. Changes reverted before a recheck may go undetected.
 
 
-Context Checkpoint prioritizes **determinism, zero plaintext storage, multiplayer fail-closed permission safety, and zero runtime LLM cost**. Key architectural boundaries:
+Context Checkpoint prioritizes **determinism, no stored issue or page prose, permission checks for each caller and comparisons that require no language model**. Key architectural boundaries:
 
 1. **Structural & Syntactic Fingerprints, Not Natural-Language Semantic Equivalence**
    - Comparisons use canonical JSON (Unicode NFC, LF line endings, sorted object keys) + structural ADF section/facet profiling hashed with SHA-256.
@@ -26,4 +26,4 @@ Context Checkpoint prioritizes **determinism, zero plaintext storage, multiplaye
 
 6. **Offline Structural/Claim Verification vs Live Forge KVS Baseline Verification**
    - `node cli/verify-receipt.mjs` verifies the embedded binary SHA-256 Merkle tree, all leaf inclusion proofs, `claimCommitment` (`issueKey`, `slot`, `status`, `checkpointAt`, `checkedAt`), and receipt freshness window 100% offline with zero Jira credentials in CI.
-   - Because an unkeyed offline SHA-256 receipt carries no private asymmetric key, confirming that a receipt matches an approved baseline *currently registered in Forge KVS* (preventing an unapproved agent from self-minting a fresh receipt over drifted state) is enforced server-side by the `verify-handoff-receipt` MCP tool and the `jira:workflowValidator` transition gate.
+   - The `verify-handoff-receipt` MCP tool compares a receipt with the stored baseline and current evidence, including the other active team checkpoints. The Jira validator checks team baselines independently. It does not consume a PR receipt.

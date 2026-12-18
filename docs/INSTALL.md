@@ -19,7 +19,7 @@ The creator or a project administrator with the required issue permissions can r
 
 ## Optional cross-product and workflow checks
 
-- **Confluence**. Link a readable same-site Confluence page in the description. Save, capture the updated scope, then edit and publish the linked page. Re-check from Jira. The issue can remain untouched while the page version changes. Open the neutral Confluence byline to inspect the linked shared work visible to you. An inaccessible source must never be treated as unchanged.
+- **Confluence**. Link a readable same-site Confluence page in the description. Save the issue, recheck and replace the shared checkpoint after review. Then edit and publish the linked page. Re-check from Jira. The issue can remain untouched while the page version changes. Open the neutral Confluence byline to inspect the linked shared work visible to you. An inaccessible source must never be treated as unchanged.
 - **Workflow**. As a Jira administrator, edit a test workflow. Select the transition to protect, add the **Context Checkpoint Drift Gate** validator and publish the workflow. Try the transition with one changed team baseline. Save pending requirement edits separately. Recheck and review all team slots before retrying. A personal draft cannot satisfy this validator. Remove the validator from your test workflow after the exercise if desired.
 - **Project**. Open **Context Drift Radar** in the test project to find tracked work. Use the issue panel for team replacements.
 
@@ -27,7 +27,7 @@ The creator or a project administrator with the required issue permissions can r
 
 For the Jira panel and the synthetic tour, skip this section. For the in-product agent use Context Sentinel in Rovo where available.
 
-External MCP is off by default **for each installation**. A site or organization administrator opens **Atlassian Administration → Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools**. Enable only the intended tools. Start with `check-context-checkpoint` for a read-only test. The capture tool can create a shared checkpoint and is optional if you capture in Jira. Review [Atlassian’s setup guidance](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/) before enabling external clients.
+External MCP is off by default **for each installation**. A site or organization administrator opens **Atlassian Administration → Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools**. Enable only the intended tools. For a single-slot check, enable `check-context-checkpoint`. For the receipt exercise below, also enable `get-handoff-receipt` and `verify-handoff-receipt`. All three read the selected issue under the caller’s permissions. Review [Atlassian’s setup guidance](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/) before enabling external clients.
 
 Connect a remote HTTP MCP client to `https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef`. If using a separately registered app, substitute its own app ID. Complete OAuth with the installed site and review the requested permissions. In Claude Code, use the following command and open `/mcp`.
 
@@ -35,12 +35,16 @@ Connect a remote HTTP MCP client to `https://mcp.atlassian.com/forge/66607ee2-c5
 claude mcp add --transport http context-checkpoint https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef
 ```
 
-List the enabled tools. If the site is missing during consent, verify the selected site, app ID, production installation and Tools settings. If an invocation needs user consent, authorize the app from Jira and try the same read in Context Sentinel before retrying externally. For a linked specification, connect Confluence on the same site. If permission cannot be verified, stop and report the gap. Disable any test-only tools after the exercise.
+List the enabled tools. If the site is missing during consent, verify the selected site, app ID, production installation and Tools settings. If an invocation needs user consent, authorize the app from Jira and try the same read in Context Sentinel before retrying externally. For a linked specification, connect Confluence on the same site. If permission cannot be verified, stop and report the gap.
 
-1. On a different, untracked test issue, ask to capture `coding-agent` with `capture-context-checkpoint`. Provide the actual `issueKey` and `slot`. Check using `check-context-checkpoint`. A check of one slot leaves the workflow verdict `NOT_EVALUATED`.
-2. Ask for `get-handoff-receipt`. Keep the returned Markdown intact. Call `verify-handoff-receipt` using the same issue key and slot and the returned `receiptMarkdown`.
-3. Change the summary or publish the linked page and repeat with the old receipt. Review the difference in Jira. An agent cannot replace a team checkpoint. Use `list-project-checkpoints` with `projectKey` for a project sweep.
-4. The offline CLI checks the structure, issue binding and age of an unsigned receipt. It cannot authenticate an author or establish current access. Compare against live evidence before deciding to proceed.
+1. Use the issue captured in Jira above. Review and resolve any outstanding team changes first. Supply the same `issueKey` and `slot` (`coding-agent`) on all three calls. Expect `check-context-checkpoint` to report `UNCHANGED` for that slot. Its workflow verdict is `NOT_EVALUATED`.
+2. Call `get-handoff-receipt`. Pass the entire `prVerificationReceiptMarkdown` string, including its hidden comment, as `receiptMarkdown` to `verify-handoff-receipt`. Expect `LIVE_BASELINE_MATCHED`.
+3. Edit the issue summary and save it. Verify the **same receipt** again before acknowledging the change. Expect `STALE_AGAINST_LIVE_GRAPH`. Review the change in the Jira panel. Only the panel can replace a shared checkpoint.
+4. If a different shared slot needs review, the verifier can return `ACTIVE_TEAM_LOCK_DRIFTED` even when the selected slot matches. [Replay that case](HANDOFF.md). The configured Jira validator makes the transition decision.
+
+For an optional capture on a new test issue, enable `capture-context-checkpoint` and use `coding-agent`. For a project sweep, enable `list-project-checkpoints` and supply `projectKey`. Restore the original tool settings afterward.
+
+The offline CLI checks the structure, issue binding and age of an unsigned receipt. It cannot authenticate an author or establish current access. Compare against live evidence before deciding to proceed.
 
 ## Permissions
 
