@@ -1,6 +1,6 @@
 # Context Checkpoint — Codegeist 2026
 
-![Tests: 96/96 Passing](https://img.shields.io/badge/Tests-96%2F96_Passing-1F845A)
+![Tests: 98/98 Passing](https://img.shields.io/badge/Tests-98%2F98_Passing-1F845A)
 ![Benchmark: 36/36 Exact](https://img.shields.io/badge/Synthetic_Benchmark-36%2F36_Exact_Match-0C66E4)
 ![Forge Modules: 8 Native](https://img.shields.io/badge/Forge_Modules-8_Native_+_5_MCP_Tools-0052CC?logo=atlassian&logoColor=white)
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC?logo=atlassian&logoColor=white)
@@ -73,7 +73,7 @@ flowchart LR
   end
 
   subgraph DevWorkflow["Coding Agents & Git / CI Pipelines"]
-    IDE["Claude Code / Cursor / Codex / Rovo Studio (mcp.atlassian.com/v2/mcp)"]
+    IDE["Claude Code / Cursor / Codex / Rovo Studio (mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef)"]
     CI["cli/verify-receipt.mjs (Issue-Bound Offline unsigned receipt check)"]
   end
 
@@ -101,29 +101,35 @@ flowchart LR
 | `confluence:contentBylineItem` | `context-checkpoint-confluence-byline` | Opens a permission-checked list of linked shared baselines. |
 | `jira:workflowValidator` | `context-checkpoint-workflow-gate` | **Native Jira Workflow Transition Gate** (`company-managed` & `team-managed`) evaluating all active locks on the work item in a single deduplicated `asUser()` graph read and blocking transitions on `REVIEW_REQUIRED`, `CANNOT_VERIFY`, or `NO_CHECKPOINT` — while allowing forward inbound blocker completion (`In Progress -> Done`) |
 | `trigger` | `context-checkpoint-event-pulse` | **Event hints** (`avi:jira:updated:issue` & `avi:confluence:updated:page`) recording monotonic SHA-256 keyed numeric mutation pulses in Forge KVS with **zero `asApp()` calls and zero plaintext**, paired with **Zero-Click Tab-Focus Auto-Sync** across all 3 UIs |
-| `rovo:mcp` | `context-checkpoint-mcp` | **5-Tool  Atlassian MCP v2 Server** (`capture-context-checkpoint`, `check-context-checkpoint` with **1-roundtrip `recoveryDeltaBrief` & `driftedLiveContext`**, `list-project-checkpoints`, `get-handoff-receipt`, and **`verify-handoff-receipt`** live comparison against a stored baseline) |
+| `rovo:mcp` | `context-checkpoint-mcp` | **5-Tool  Forge MCP Server** (`capture-context-checkpoint`, `check-context-checkpoint` with **1-roundtrip `recoveryDeltaBrief` & `driftedLiveContext`**, `list-project-checkpoints`, `get-handoff-receipt`, and **`verify-handoff-receipt`** live comparison against a stored baseline) |
 | `rovo:skill` | `context-checkpoint-skill` | Dual-use **Agent Skill (`skills/context-checkpoint/SKILL.md`)** deployed natively into Rovo AND ready to drop directly into Claude Code (`examples/CLAUDE.md`), Cursor (`.cursor/rules/context-checkpoint.mdc`), Codex, or Antigravity |
 | `rovo:agent` | `context-checkpoint-sentinel` | Native **Context Sentinel** Rovo Agent inside Jira & Rovo Chat (and assignable to Jira work items via Atlassian Studio *Work items* surface) |
 
 ---
 
-## Plug-and-Play Third-Party Coding Agent Setup (`https://mcp.atlassian.com/v2/mcp`)
+## Connect an external coding agent
 
-Connect external coding agents directly to Context Checkpoint's 5 `rovo:mcp` tools via Atlassian's official MCP v2 gateway:
+An administrator enables the intended tools for this installation in **Atlassian Administration → Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools**. External access is off by default. Enable only the tools needed for the test. The issue panel works without this step.
 
-- **Claude Code**:
-  ```bash
-  claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp
-  cp examples/CLAUDE.md ./CLAUDE.md
-  ```
-- **Cursor / VS Code / Antigravity**:
-  Add `examples/mcp-client-config.json` and `.cursor/rules/context-checkpoint.mdc` (or load `skills/context-checkpoint/SKILL.md`).
+Use the production app endpoint below with a remote HTTP MCP client. In Claude Code, run the command and then open `/mcp`. Complete OAuth, selecting the site with the enabled tools. Ask for `check-context-checkpoint` on an issue you can read in the `coding-agent` slot. A new issue should report `NO_CHECKPOINT`.
+
+```sh
+claude mcp add --transport http context-checkpoint https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef
+```
+
+[Setup and troubleshooting](docs/INSTALL.md) · [Client configuration](examples/mcp-client-config.json) · [Forge documentation](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)
+
+### When one green check still blocks a transition
+
+[Open the interactive replay](https://cliping2077.github.io/codegeist-context-checkpoint/walk/#step-6). Select **Next** to see Bob’s review change the result. The values come from a recorded local run with synthetic accounts and data.
+
+Run `node examples/handoff.mjs`. Three simulated users exercise the actual handlers and validator in ten stages. After Alice refreshes her slot, Bob's outstanding review still blocks the transition. The same receipt succeeds once he reviews it. A restricted viewer cannot see the work. [Reproduce all ten steps](docs/HANDOFF.md)
 
 ---
 
 ## Verification & 36-Scenario Synthetic Benchmark
 
-Run the complete UI build, official `@forge/manifest` + `app.rovo` lint, **96 automated unit/multiplayer-team/multi-tenant/sharded-KVS/AST/TinyLink/red-team/workflow/skill/Confluence/event-pulse/5-tool-MCP/browser-SHA256/doc-parity tests**, and 36-scenario synthetic benchmark locally:
+Run the complete UI build, official `@forge/manifest` + `app.rovo` lint, **98 automated unit/multiplayer-team/multi-tenant/sharded-KVS/AST/TinyLink/red-team/workflow/skill/Confluence/event-pulse/5-tool-MCP/browser-SHA256/doc-parity tests**, and 36-scenario synthetic benchmark locally:
 
 ```bash
 npm ci

@@ -326,7 +326,7 @@
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://youtu.be/4NQLQNiOCpY">Watch the 2m16s Jira demo</a>
-        <a class="btn btn-secondary" href="https://github.com/Cliping2077/codegeist-context-checkpoint">View Source on GitHub</a>
+        <a class="btn btn-secondary" href="walk/#step-6">Replay a two-reviewer handoff</a>
         <a class="btn btn-secondary" href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/INSTALL.md">Judge Install &amp; Walkthrough</a>
       </div>
 
@@ -340,7 +340,7 @@
           <div class="metric-lbl">Forge-hosted computation &middot; No saved issue descriptions</div>
         </div>
         <div class="metric">
-          <div class="metric-val">96 / 96</div>
+          <div class="metric-val">98 / 98</div>
           <div class="metric-lbl">Automated tests including access loss, linked pages and concurrent edits</div>
         </div>
         <div class="metric">
@@ -418,7 +418,7 @@
           <div class="card">
             <span class="tag">rovo:mcp + rovo:skill + rovo:agent</span>
             <h3>5-Tool MCP, Context Sentinel &amp; SKILL.md</h3>
-            <p>5 deterministic Atlassian MCP v2 tools (including 1-roundtrip Recovery Delta &amp; live PR receipt verification) paired with a native Forge Rovo Skill and Context Sentinel agent.</p>
+            <p>5 deterministic Forge MCP tools (including 1-roundtrip Recovery Delta &amp; live PR receipt verification) paired with a native Forge Rovo Skill and Context Sentinel agent.</p>
           </div>
           <div class="card">
             <span class="tag">trigger + jira:projectPage</span>
@@ -454,8 +454,9 @@
       <div class="container">
         <h2>Check the handoff before merge.</h2>
         <p class="section-sub">Offline receipts are unsigned consistency checks. Verify the live baseline with MCP before relying on a receipt.</p>
-        <pre><span class="c-muted"># 1. Connect Claude Code / Cursor to Atlassian MCP v2</span>
-<span class="c-blue">$ claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp</span>
+        <p class="section-sub">For an external client, an administrator must first open Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools in Atlassian Administration and enable the required tools. Select the installed site during OAuth. <a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/INSTALL.md">Setup guide</a></p>
+        <pre><span class="c-muted"># 1. Add the app in Claude Code and complete OAuth with /mcp</span>
+<span class="c-blue">$ claude mcp add --transport http context-checkpoint https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef</span>
 
 <span class="c-muted"># 2. Offline validation rejects a receipt that reports drift (Exit 1)</span>
 <span class="c-blue">$ node cli/verify-receipt.mjs --file pr_drifted.md --issue CHK-2</span>

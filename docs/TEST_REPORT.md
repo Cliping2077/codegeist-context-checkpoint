@@ -10,12 +10,12 @@ On the development installation, the shared slot on a synthetic test item was ca
 
 The new test used a single account. External MCP clients, cross-account access changes and the configured live validator were not retested end to end in this run. The 36 scenarios below are synthetic.
 
-## 1. Automated Local Verification (`96 / 96 PASS`)
+## 1. Automated Local Verification (`98 / 98 PASS`)
 
 ```bash
 npm run build:ui        # Builds Issue Cockpit, Project Drift Radar, Confluence Spec Lock Byline, & preview workbench
 npm run lint:manifest   # Official @forge/manifest@13.11.0 semantic validators + Jan-2027 app.rovo check: PASSED (0 errors, 0 warnings)
-npm test                # 96/96 tests PASS
+npm test                # 98/98 tests PASS
 npm run benchmark       # 36/36 frozen synthetic scenarios exact match
 ```
 
@@ -33,6 +33,7 @@ npm run benchmark       # 36/36 frozen synthetic scenarios exact match
 | `tests/v5.confluence-byline-and-ui.test.mjs` | 6 | Bidirectional Confluence reverse-impact index, site-UUID `installScope` canonicalization, & 3-UI strict-CSP + Incremental Recovery Delta checks | **6 / 6 PASS** |
 | `tests/v9.event-pulse-mcp-verify-sandbox.test.mjs` | 3 | Zero-trust Forge event triggers, 5th MCP tool (`verify-handoff-receipt`), CLI flag parser, & Browser FIPS 180-4 SHA-256 parity | **3 / 3 PASS** |
 | `tests/security.redteam.test.mjs` | 5 | Static Red-Team scanner: zero `asApp()`, zero raw network egress, zero XSS sinks, zero committed tokens, 4 least-privilege scopes | **5 / 5 PASS** |
+| `tests/mcp-setup.test.mjs` | 2 | App endpoint parity, per-install enablement and OAuth guidance | **2 / 2 PASS** |
 | `tests/v10.multiplayer-ast-and-doc-parity.test.mjs` | 33 | Shared permissions, revoked access, direction, incomplete evidence, stale confirmation, slot isolation, transactional updates, tenant separation, UI and documentation checks | **33 / 33 PASS** |
 
 ---

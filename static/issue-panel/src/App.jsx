@@ -1694,25 +1694,22 @@ export default function App({
                 <p>Offline checks verify unsigned data consistency. Use verify-handoff-receipt to check the live baseline.</p>
                 <div className="cp-v7-proof-block">
                   <div className="cp-v7-header">
-                    <span className="cp-v7-item-title">Offline CI &amp; MCP Quick-Start</span>
+                    <span className="cp-v7-item-title">Forge MCP &amp; offline checks</span>
                     <button
                       type="button"
                       className="cp-btn"
                       onClick={() =>
                         handleCopyText(
                           'MCP & CI Quick-Start',
-                          `claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
-                            issueKey || activeReport.scope?.anchorKey || 'PROJ-123'
-                          } --max-age-minutes 120`
+                          mcpSetup(issueKey || activeReport.scope?.anchorKey)
                         )
                       }
                     >
                       Copy CLI Commands
                     </button>
                   </div>
-                  <pre className="cp-preview">{`# 1. Connect coding agent to Atlassian MCP v2\nclaude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\n\n# 2. Verify ccp-receipt-v3 offline in CI (zero Jira credentials)\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
-                    issueKey || activeReport.scope?.anchorKey || 'PROJ-123'
-                  } --max-age-minutes 120`}</pre>
+                  <p>External MCP is off by default. In Atlassian Administration, open Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools. Ask an admin to enable only the tools needed. Select the installed site during OAuth.</p>
+                  <pre className="cp-preview">{mcpSetup(issueKey || activeReport.scope?.anchorKey)}</pre>
                 </div></>}
 
                 <details className="cp-v7-disclosure">
@@ -1801,4 +1798,16 @@ export default function App({
       )}
     </div>
   );
+}
+
+
+function mcpSetup(key) {
+  const issue = typeof key === 'string' && /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/.test(key) ? key : 'PROJ-123';
+  return [
+    '# Add the production app in Claude Code. Open /mcp to complete OAuth.',
+    'claude mcp add --transport http context-checkpoint https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef',
+    '',
+    '# Optional local consistency check from the repository root',
+    `node cli/verify-receipt.mjs --file pr-body.md --issue ${issue} --max-age-minutes 120`
+  ].join('\n');
 }

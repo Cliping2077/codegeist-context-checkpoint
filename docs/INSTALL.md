@@ -25,7 +25,17 @@ The creator or a project administrator with the required issue permissions can r
 
 ## Optional Atlassian MCP and Rovo
 
-Use a site with the relevant features enabled. Connect a compatible MCP client to the [Atlassian MCP server](https://mcp.atlassian.com/v2/mcp) and authorize the same site and account. Discover the installed app's tools and use the identifiers returned by the client. The manifest uses the tag `ccp`. Alternatively, open **Context Sentinel** in Rovo where available.
+For the Jira panel and the synthetic tour, skip this section. For the in-product agent use Context Sentinel in Rovo where available.
+
+External MCP is off by default **for each installation**. A site or organization administrator opens **Atlassian Administration → Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools**. Enable only the intended tools. Start with `check-context-checkpoint` for a read-only test. The capture tool can create a shared checkpoint and is optional if you capture in Jira. Review [Atlassian’s setup guidance](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/) before enabling external clients.
+
+Connect a remote HTTP MCP client to `https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef`. If using a separately registered app, substitute its own app ID. Complete OAuth with the installed site and review the requested permissions. In Claude Code, use the following command and open `/mcp`.
+
+```sh
+claude mcp add --transport http context-checkpoint https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef
+```
+
+List the enabled tools. If the site is missing during consent, verify the selected site, app ID, production installation and Tools settings. If an invocation needs user consent, authorize the app from Jira and try the same read in Context Sentinel before retrying externally. For a linked specification, connect Confluence on the same site. If permission cannot be verified, stop and report the gap. Disable any test-only tools after the exercise.
 
 1. On a different, untracked test issue, ask to capture `coding-agent` with `capture-context-checkpoint`. Provide the actual `issueKey` and `slot`. Check using `check-context-checkpoint`. A check of one slot leaves the workflow verdict `NOT_EVALUATED`.
 2. Ask for `get-handoff-receipt`. Keep the returned Markdown intact. Call `verify-handoff-receipt` using the same issue key and slot and the returned `receiptMarkdown`.

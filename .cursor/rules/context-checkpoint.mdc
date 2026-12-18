@@ -1,12 +1,12 @@
 ---
-description: Enforce Atlassian Context Checkpoint cryptographic baseline capture, 1-roundtrip drift self-healing, and PR Merkle receipt verification via Atlassian Rovo MCP v2.
+description: Enforce Atlassian Context Checkpoint cryptographic baseline capture, 1-roundtrip drift self-healing, and PR Merkle receipt verification via Forge Rovo MCP.
 globs: "**/*"
 alwaysApply: true
 ---
 
 # Context Checkpoint Protocol for Cursor Coding Agents
 
-Whenever working on a task associated with a Jira issue key (e.g., `PROJ-123` or branch `feat/PROJ-123-*`) with the Atlassian MCP server (`https://mcp.atlassian.com/v2/mcp`) connected:
+Whenever working on a task associated with a Jira issue key (e.g., `PROJ-123` or branch `feat/PROJ-123-*`) with the Atlassian MCP server (`https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef`) connected:
 
 1. **Task Start (`T0`)**: Call `capture-context-checkpoint` (`issueKey`, `slot: "coding-agent"`, `confirmReplace: false`) before modifying repository files.
 2. **Pre-Commit / Pre-PR (`T1`)**: Call `check-context-checkpoint` (`issueKey`, `slot: "coding-agent"`).

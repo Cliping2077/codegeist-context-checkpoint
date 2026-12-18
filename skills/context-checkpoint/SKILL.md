@@ -2,7 +2,7 @@
 name: context-checkpoint
 description: Deterministic SHA-256 Merkle context drift guard for Jira work items, structural ADF sections, direct blocking dependencies, and linked Confluence specs across Rovo and MCP coding agents.
 license: MIT
-compatibility: Atlassian Rovo Skill (rovo:skill) and Atlassian Rovo MCP v2 (https://mcp.atlassian.com/v2/mcp) for Claude Code, Cursor, Codex, VS Code, and Antigravity.
+compatibility: Atlassian Rovo Skill (rovo:skill) and Forge Rovo MCP (https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef) for Claude Code, Cursor, Codex, VS Code, and Antigravity.
 allowed-tools: capture-context-checkpoint check-context-checkpoint list-project-checkpoints get-handoff-receipt verify-handoff-receipt
 ---
 
