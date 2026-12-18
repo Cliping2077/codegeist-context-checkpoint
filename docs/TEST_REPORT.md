@@ -1,6 +1,10 @@
 # Verification, Live Cloud E2E & Benchmark Report (`docs/TEST_REPORT.md`)
 
-Local verification on 2026-12-18. The original cloud checklist further below covers the earlier release. The current suite adds direction, missing-data, workflow, receipt, permission, race and transaction checks using mocks.
+Local verification on 2026-12-19. The original cloud checklist further below covers an earlier release. The current suite adds direction, missing-data, workflow, receipt, permission, race, transaction and setup checks. The two newest checks ensure that the app-specific endpoint, per-install enablement and OAuth guidance agree across the product and documentation. They do not perform an OAuth exchange.
+
+## Reproduce the two-reviewer case
+
+Run `node examples/handoff.mjs` with Node 24. The result is a ten-step local simulation. [Walk through the recorded output](https://cliping2077.github.io/codegeist-context-checkpoint/walk/#step-6) or inspect the [test conditions](HANDOFF.md). On step six a fresh single-slot result coexists with an outstanding team review. On step seven the second reviewer clears it. The same new receipt now verifies.
 
 ---
 
