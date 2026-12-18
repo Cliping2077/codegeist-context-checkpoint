@@ -1,24 +1,21 @@
-// Forge Confluence Content Byline Resolver & Dynamic Properties Handler (v5.0).
+// Forge Confluence Content Byline Resolver & Dynamic Properties Handler.
 // Powers bidirectional Jira <-> Confluence reverse-impact awareness:
 // when a PM opens a Confluence specification page, displays which active Jira coding-agent
 // baselines are locked to this page version and whether edits triggered drift / blocked transitions.
 import ResolverPkg from '@forge/resolver';
 import { createCheckpointService } from './service.mjs';
+import { canonicalizeInstallScope } from './checkpointStore.mjs';
 import { isValidIssueId, REASON_CODES } from '../core/checkpoint.mjs';
 
 const ResolverClass =
   typeof ResolverPkg === 'function' ? ResolverPkg : ResolverPkg?.default;
 
-const UUID_SUFFIX_PATTERN =
-  /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-
 function normalizeInstallScope(ctx) {
-  const direct = typeof ctx?.cloudId === 'string' ? ctx.cloudId.trim() : '';
-  if (direct) return direct;
-  const raw = typeof ctx?.installContext === 'string' ? ctx.installContext.trim() : '';
-  if (!raw) return '';
-  const match = UUID_SUFFIX_PATTERN.exec(raw);
-  return match ? match[1] : raw;
+  const raw =
+    (typeof ctx?.cloudId === 'string' && ctx.cloudId.trim()) ||
+    (typeof ctx?.installContext === 'string' && ctx.installContext.trim()) ||
+    '';
+  return canonicalizeInstallScope(raw);
 }
 
 export function extractTrustedConfluenceContext(reqOrPayload, maybeContext = null) {
@@ -31,6 +28,7 @@ export function extractTrustedConfluenceContext(reqOrPayload, maybeContext = nul
     (typeof ctx?.principal?.accountId === 'string' && ctx.principal.accountId.trim()) ||
     '';
   const installScope = normalizeInstallScope(ctx);
+  const siteUrl = typeof ctx?.siteUrl === 'string' && ctx.siteUrl.trim() ? ctx.siteUrl.trim() : null;
   const rawPageId = ext?.content?.id;
   const pageId =
     rawPageId !== undefined && rawPageId !== null ? String(rawPageId).trim() : '';
@@ -41,7 +39,7 @@ export function extractTrustedConfluenceContext(reqOrPayload, maybeContext = nul
 
   return {
     ok: true,
-    principal: { accountId, installScope },
+    principal: { accountId, installScope, ...(siteUrl ? { siteUrl } : {}) },
     pageId,
     spaceKey: typeof ext?.space?.key === 'string' ? ext.space.key.trim() : null,
   };
@@ -83,7 +81,7 @@ export function createConfluenceHandlers(service = createCheckpointService()) {
       const impact = await service.inspectConfluenceImpact({
         principal: trusted.principal,
         pageId: trusted.pageId,
-        fastBylineOnly: false,
+        fastBylineOnly: true,
       });
       return {
         title: impact.bylineTitle || 'Context Checkpoint',

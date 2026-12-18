@@ -3,19 +3,76 @@ import { createRoot } from 'react-dom/client';
 import App from '../../static/issue-panel/src/App.jsx';
 import ProjectApp from '../../static/project-radar/src/ProjectApp.jsx';
 import ConfluenceApp from '../../static/confluence-byline/src/ConfluenceApp.jsx';
+import {
+  sha256HexBrowser,
+  computeClaimCommitmentBrowser,
+} from '../../static/issue-panel/src/merkleVerifierBrowser.js';
 
 function simpleHex(str) {
-  let h1 = 0xdeadbeef ^ str.length;
-  let h2 = 0x41c6ce57 ^ str.length;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
+  return sha256HexBrowser(str);
+}
+
+function buildWorkbenchMerkleEnvelope({ issueKey, slot, status, checkpointAt, checkedAt, leaves, baselineLeaves }) {
+  function buildTree(strs) {
+    const lf = strs.map((s) => sha256HexBrowser(`leaf:v2|${s}`));
+    const levels = [lf];
+    let cur = lf;
+    while (cur.length > 1) {
+      const nxt = [];
+      for (let i = 0; i < cur.length; i += 2) {
+        const l = cur[i];
+        const r = i + 1 < cur.length ? cur[i + 1] : cur[i];
+        nxt.push(sha256HexBrowser(`node:v2|${l}|${r}`));
+      }
+      levels.push(nxt);
+      cur = nxt;
+    }
+    const proofs = lf.map((_, leafIdx) => {
+      const pf = [];
+      let idx = leafIdx;
+      for (let lvl = 0; lvl < levels.length - 1; lvl++) {
+        const layer = levels[lvl];
+        const isRight = idx % 2 === 1;
+        const sib = isRight ? idx - 1 : idx + 1 < layer.length ? idx + 1 : idx;
+        pf.push({ position: isRight ? 'left' : 'right', hash: layer[sib] });
+        idx = Math.floor(idx / 2);
+      }
+      return pf;
+    });
+    return { root: cur[0], proofs };
   }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  const part = (n) => (n >>> 0).toString(16).padStart(8, '0');
-  return (part(h1) + part(h2)).repeat(4);
+  const curTree = buildTree(leaves);
+  const baseTree = buildTree(baselineLeaves || leaves);
+  const receiptId = `CCP-V3-${curTree.root.slice(0, 12).toUpperCase()}`;
+  const envelope = {
+    schema: 'ccp-receipt-v3',
+    issueKey,
+    slot,
+    status,
+    receiptId,
+    checkpointAt,
+    checkedAt,
+    baselineMerkleRoot: baseTree.root,
+    liveMerkleRoot: curTree.root,
+    claimCommitment: computeClaimCommitmentBrowser({
+      issueKey,
+      slot,
+      status,
+      checkpointAt,
+      checkedAt,
+      baselineMerkleRoot: baseTree.root,
+      liveMerkleRoot: curTree.root,
+      leaves,
+    }),
+    leaves,
+    proofs: curTree.proofs,
+  };
+  return {
+    receiptId,
+    baselineRoot: baseTree.root,
+    currentRoot: curTree.root,
+    envelopeJson: JSON.stringify(envelope).replace(/--/g, '\\u002d\\u002d'),
+  };
 }
 
 function initialWorld() {
@@ -82,8 +139,8 @@ function DemoShell() {
           readableBlockingCount: w.dep1Readable ? 2 : 1,
           readableConfluenceCount: w.confReadable ? 1 : 0,
           ignoredNonBlockingCount: 1,
-          maxDependencies: 10,
-          maxConfluencePages: 10,
+          maxDependencies: 25,
+          maxConfluencePages: 25,
           complete: true,
         },
         changes: [],
@@ -119,8 +176,8 @@ function DemoShell() {
           readableBlockingCount: w.dep1Readable ? 2 : 1,
           readableConfluenceCount: w.confReadable ? 1 : 0,
           ignoredNonBlockingCount: 1,
-          maxDependencies: 10,
-          maxConfluencePages: 10,
+          maxDependencies: 25,
+          maxConfluencePages: 25,
           complete: false,
         },
         changes: [],
@@ -219,8 +276,8 @@ function DemoShell() {
         readableBlockingCount: 2,
         readableConfluenceCount: 1,
         ignoredNonBlockingCount: 1,
-        maxDependencies: 10,
-        maxConfluencePages: 10,
+        maxDependencies: 25,
+        maxConfluencePages: 25,
         complete: true,
       },
       changes,
@@ -231,34 +288,59 @@ function DemoShell() {
         status === 'REVIEW_REQUIRED'
           ? 'Review the drifted sections, reopened blocker, or updated Confluence spec before continuing or merging.'
           : 'All scoped Jira sections, direct blockers, and linked Confluence specifications match your locked fingerprint.',
-      merkle: {
-        receiptId,
-        baselineRoot: base.root,
-        currentRoot: curRoot,
-        leafCount: 4,
-      },
-      availableSlots,
-      auditLog: base.audit,
-      artifacts: {
-        handoffPrompt: [
-          `# Context Checkpoint — Agent Handoff Contract (CHK-2)`,
-          `- **Baseline Slot**: \`${slotName}\``,
-          `- **Receipt ID**: \`CCP-V3-${base.root.slice(0, 12).toUpperCase()}\``,
-          `- **Baseline Merkle Root**: \`${base.root}\``,
-          `- **Mandatory Check**: Call \`check-context-checkpoint\` with \`{ "issueKey": "CHK-2", "slot": "${slotName}" }\` before opening PR.`,
-        ].join('\n'),
-        prReceipt: [
-          `### Context Checkpoint Verification Receipt — \`CHK-2\``,
-          `| Property | Value |`,
-          `|---|---|`,
-          `| **Status** | **${status}** |`,
-          `| **Slot** | \`${slotName}\` |`,
-          `| **Receipt ID** | \`${receiptId}\` |`,
-          `| **Baseline Merkle Root** | \`${base.root}\` |`,
-          `| **Live Merkle Root** | \`${curRoot}\` |`,
-        ].join('\n'),
-        recoveryDeltaBrief,
-      },
+      ...(() => {
+        const liveLeaves = [
+          `anchor:10002:${curSumH}:${curDescH}`,
+          `jira-dep:10001:${simpleHex(w.dep1Status)}`,
+          `confluence:4227350:${simpleHex(String(w.confVersion))}`,
+        ];
+        const baseLeaves = [
+          `anchor:10002:${simpleHex(w.summary)}:${simpleHex(`${base.acSection}|${w.apiSection}|${base.checklistDone ?? 1}`)}`,
+          `jira-dep:10001:${simpleHex(base.dep1Status)}`,
+          `confluence:4227350:${simpleHex(String(base.confVersion))}`,
+        ];
+        const mk = buildWorkbenchMerkleEnvelope({
+          issueKey: 'CHK-2',
+          slot: slotName,
+          status,
+          checkpointAt: base.capturedAt,
+          checkedAt: nowIso,
+          leaves: liveLeaves,
+          baselineLeaves: baseLeaves,
+        });
+        return {
+          merkle: {
+            receiptId: mk.receiptId,
+            baselineRoot: mk.baselineRoot,
+            currentRoot: mk.currentRoot,
+            leafCount: liveLeaves.length,
+          },
+          availableSlots,
+          auditLog: base.audit,
+          artifacts: {
+            handoffPrompt: [
+              `# Context Checkpoint — Agent Handoff Contract (CHK-2)`,
+              `- **Baseline Slot**: \`${slotName}\``,
+              `- **Receipt ID**: \`CCP-V3-${mk.baselineRoot.slice(0, 12).toUpperCase()}\``,
+              `- **Baseline Merkle Root**: \`${mk.baselineRoot}\``,
+              `- **Mandatory Check**: Call \`check-context-checkpoint\` with \`{ "issueKey": "CHK-2", "slot": "${slotName}" }\` before opening PR.`,
+            ].join('\n'),
+            prReceipt: [
+              `### Context Checkpoint Verification Receipt — \`CHK-2\``,
+              `| Property | Value |`,
+              `|---|---|`,
+              `| **Status** | **${status}** |`,
+              `| **Slot** | \`${slotName}\` |`,
+              `| **Receipt ID** | \`${mk.receiptId}\` |`,
+              `| **Baseline Merkle Root** | \`${mk.baselineRoot}\` |`,
+              `| **Live Merkle Root** | \`${mk.currentRoot}\` |`,
+              ``,
+              `<!-- context-checkpoint-receipt-v3: ${mk.envelopeJson} -->`,
+            ].join('\n'),
+            recoveryDeltaBrief,
+          },
+        };
+      })(),
       liveView: makeLiveView(w, base, curSumH, curDescH),
     };
   };
@@ -346,7 +428,10 @@ function DemoShell() {
   const mockBridge = useMemo(
     () => ({
       view: { theme: { enable: async () => {} } },
-      router: { open: async (url) => alert(`Forge router.open("${url}")`) },
+      router: {
+        open: async (url) =>
+          alert(`Forge router.open(${typeof url === 'object' ? JSON.stringify(url) : `"${url}"`})`),
+      },
       invoke: async (method, payload = {}) => {
         const w = worldRef.current;
         const slot = payload.slot || 'default';
@@ -610,12 +695,12 @@ function DemoShell() {
   }
 
   return (
-    <div className="cp-radar-shell">
+    <div className="cp-v7-radar">
       {!cleanMode && (
       <div className="cp-confirm-box">
-        <div className="cp-row-top">
+        <div className="cp-v7-header">
           <strong>
-            INTERACTIVE 7-MODULE WORKBENCH (v5.0 Flagship UI — Jira Cockpit + Project Radar + Confluence Spec Lock)
+            INTERACTIVE 8-MODULE WORKBENCH (Jira Cockpit + Project Drift Radar + Confluence Spec Lock)
           </strong>
           <div className="cp-actions">
             <button
@@ -707,7 +792,7 @@ function DemoShell() {
       </div>
       )}
 
-      <div className="cp-section">
+      <div className="cp-v7-section">
         {surface === 'issue' ? (
           <App key={`issue-${panelKey}`} bridge={mockBridge} />
         ) : surface === 'radar' ? (
@@ -718,11 +803,11 @@ function DemoShell() {
       </div>
 
       {!cleanMode && lastMcpJson && (
-        <section className="cp-section">
-          <div className="cp-section-header">
-            <span>Equivalent 4-Tool Rovo MCP / Context Sentinel Agent Output</span>
+        <section className="cp-v7-section">
+          <div className="cp-v7-kicker">
+            <span>Equivalent 5-Tool Rovo MCP / Context Sentinel Agent Output</span>
           </div>
-          <div className="cp-row">
+          <div>
             <pre className="cp-preview">{JSON.stringify(lastMcpJson, null, 2)}</pre>
           </div>
         </section>

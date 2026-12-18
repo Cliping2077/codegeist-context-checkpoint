@@ -1,4 +1,4 @@
-// Native Jira Workflow Transition Gate (`jira:workflowValidator` — v4.0).
+// Native Jira Workflow Transition Gate (`jira:workflowValidator`).
 // Blocks Jira status transitions when any active context checkpoint slot on the work item
 // exhibits unacknowledged drift (`REVIEW_REQUIRED`), fail-closed verification (`CANNOT_VERIFY`),
 // expired baseline (`EXPIRED_BASELINE`), or missing baseline (`NO_CHECKPOINT`).
@@ -8,9 +8,7 @@
 // - Extracts caller `accountId` and `installScope` from trusted Forge validator event/context.
 // - Zero confidential prose in returned workflow validator error messages.
 import { createCheckpointService } from './service.mjs';
-
-const UUID_SUFFIX_PATTERN =
-  /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+import { canonicalizeInstallScope } from './checkpointStore.mjs';
 
 export function extractTrustedValidatorContext(payload, context) {
   const accountId =
@@ -20,16 +18,16 @@ export function extractTrustedValidatorContext(payload, context) {
     (typeof payload?.user === 'string' && payload.user.trim()) ||
     '';
 
-  let installScope =
+  const rawScope =
     (typeof context?.cloudId === 'string' && context.cloudId.trim()) ||
+    (typeof context?.installContext === 'string' && context.installContext.trim()) ||
     (typeof payload?.context?.cloudId === 'string' && payload.context.cloudId.trim()) ||
     '';
-
-  if (!installScope && typeof context?.installContext === 'string') {
-    const trimmed = context.installContext.trim();
-    const uuidMatch = UUID_SUFFIX_PATTERN.exec(trimmed);
-    installScope = uuidMatch ? uuidMatch[1] : trimmed;
-  }
+  const installScope = canonicalizeInstallScope(rawScope);
+  const siteUrl =
+    (typeof context?.siteUrl === 'string' && context.siteUrl.trim()) ||
+    (typeof payload?.context?.siteUrl === 'string' && payload.context.siteUrl.trim()) ||
+    null;
 
   const rawIssueId = payload?.issue?.id;
   const issueId =
@@ -45,7 +43,7 @@ export function extractTrustedValidatorContext(payload, context) {
 
   return {
     ok: true,
-    principal: { accountId, installScope },
+    principal: { accountId, installScope, ...(siteUrl ? { siteUrl } : {}) },
     trustedAnchorId: issueId,
     issueKey,
   };

@@ -273,8 +273,8 @@ export const SYNTHETIC_36_SCENARIOS = [
   makeScenario('S27', 'cannot_verify', 'Caller loses permission (403) on anchor SYN-1 itself', 'CANNOT_VERIFY', (s) => {
     s.allowedIssueIdsAtCheck = ['10002', '10003'];
   }),
-  makeScenario('S28', 'cannot_verify', 'Anchor exceeds 10 direct blocking Jira dependencies at re-check', 'CANNOT_VERIFY', (s) => {
-    for (let i = 10; i <= 20; i++) {
+  makeScenario('S28', 'cannot_verify', 'Anchor exceeds 25 direct blocking Jira dependencies at re-check', 'CANNOT_VERIFY', (s) => {
+    for (let i = 10; i <= 36; i++) {
       const id = String(10000 + i);
       s.issuesAtCheck[id] = {
         id,
@@ -312,8 +312,8 @@ export const SYNTHETIC_36_SCENARIOS = [
   makeScenario('S35', 'cannot_verify', 'Confluence REST v2 returns persistent 503 Service Unavailable', 'CANNOT_VERIFY', (s) => {
     s.confluenceFailureAtCheck = { target: '9001', status: 503 };
   }),
-  makeScenario('S36', 'cannot_verify', 'Anchor links > 10 Confluence pages at re-check (overflow guard)', 'CANNOT_VERIFY', (s) => {
-    for (let i = 1; i <= 11; i++) {
+  makeScenario('S36', 'cannot_verify', 'Anchor links > 25 Confluence pages at re-check (overflow guard)', 'CANNOT_VERIFY', (s) => {
+    for (let i = 1; i <= 26; i++) {
       const pid = String(9100 + i);
       s.confluenceAtCheck[pid] = {
         id: pid,

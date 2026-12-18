@@ -4,5 +4,9 @@ import ConfluenceApp from './ConfluenceApp.jsx';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
-  createRoot(rootEl).render(<ConfluenceApp />);
+  createRoot(rootEl).render(
+    <React.StrictMode>
+      <ConfluenceApp />
+    </React.StrictMode>
+  );
 }

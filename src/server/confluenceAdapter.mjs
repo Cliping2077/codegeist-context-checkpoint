@@ -1,4 +1,4 @@
-// User-scoped Confluence Cloud REST v2 adapter v3.0 (`api.asUser().requestConfluence`).
+// User-scoped Confluence Cloud REST v2 adapter (`api.asUser().requestConfluence`).
 // Fetches page metadata + optional `atlas_doc_format` body via asUser() to compute structural ADF
 // section/table/codeBlock/checklist fingerprints across Confluence specs while storing ZERO raw prose!
 import { isValidIssueId, LIMITS, REASON_CODES } from '../core/checkpoint.mjs';
@@ -94,14 +94,14 @@ export function createConfluenceAdapter({
     return cachedRequester;
   }
 
-  async function fetchPageSafe(pageId, includeAdfBody = true) {
+  async function fetchPageSafe(pageId, includeAdfBody = true, effectiveTimeoutMs = timeoutMs) {
     const requester = await getRequester();
     for (let attempt = 0; attempt < 2; attempt++) {
       let response;
       try {
         response = await withTimeout(
           () => requester(String(pageId), includeAdfBody),
-          timeoutMs
+          effectiveTimeoutMs
         );
       } catch {
         if (attempt === 0) {
@@ -162,7 +162,19 @@ export function createConfluenceAdapter({
     }
 
     const adfDoc = parseConfluenceAdfBody(raw);
-    const adfAnalysis = adfDoc ? analyzeDescriptionStructure(adfDoc) : null;
+    let adfAnalysis = null;
+    if (adfDoc) {
+      try {
+        adfAnalysis = analyzeDescriptionStructure(adfDoc, {
+          maxBytes: LIMITS.MAX_CONFLUENCE_ADF_BYTES || 4 * 1024 * 1024,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          reasonCode: err?.code || REASON_CODES.FIELD_SIZE_EXCEEDED,
+        };
+      }
+    }
 
     return {
       ok: true,
@@ -179,7 +191,25 @@ export function createConfluenceAdapter({
   }
 
   return {
-    async loadLinkedPages(currentPageIds = [], { previousPageIds = [] } = {}) {
+    async loadSinglePageMetadata(pageId) {
+      if (!isValidIssueId(String(pageId || ''))) {
+        return { ok: false, reasonCode: REASON_CODES.INCOMPLETE_CONTEXT };
+      }
+      const resp = await fetchPageSafe(String(pageId), false);
+      if (!resp.ok) {
+        return { ok: false, reasonCode: resp.reasonCode };
+      }
+      return parsePageMetadata(resp.data);
+    },
+
+    async loadLinkedPages(
+      currentPageIds = [],
+      { previousPageIds = [], requestMemo = null, timeoutMsOverride = null } = {}
+    ) {
+      const reqTimeout =
+        Number.isFinite(timeoutMsOverride) && timeoutMsOverride > 0
+          ? timeoutMsOverride
+          : timeoutMs;
       const uniqueCurrentIds = Array.from(
         new Set((currentPageIds || []).filter((id) => isValidIssueId(String(id))))
       ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -205,13 +235,34 @@ export function createConfluenceAdapter({
           ok: true,
           pages: [],
           verifiedRemovedConfluenceIds: [],
+          didNetworkFetch: false,
         };
       }
 
+      let didNetworkFetch = false;
       const pageResults = await mapWithConcurrency(uniqueCurrentIds, concurrency, async (pageId) => {
-        const resp = await fetchPageSafe(pageId, true);
-        if (!resp.ok) return { ok: false, reasonCode: resp.reasonCode };
-        return parsePageMetadata(resp.data);
+        if (requestMemo?.confluencePages instanceof Map && requestMemo.confluencePages.has(pageId)) {
+          const entry = requestMemo.confluencePages.get(pageId);
+          if (entry && typeof entry === 'object' && 'promise' in entry) {
+            if (!entry.settled) didNetworkFetch = true;
+            return entry.promise;
+          }
+          return entry;
+        }
+        didNetworkFetch = true;
+        const memoRecord = { settled: false, promise: null };
+        const pending = (async () => {
+          const resp = await fetchPageSafe(pageId, true, reqTimeout);
+          if (!resp.ok) return { ok: false, reasonCode: resp.reasonCode };
+          return parsePageMetadata(resp.data);
+        })().finally(() => {
+          memoRecord.settled = true;
+        });
+        memoRecord.promise = pending;
+        if (requestMemo?.confluencePages instanceof Map) {
+          requestMemo.confluencePages.set(pageId, memoRecord);
+        }
+        return pending;
       });
 
       for (const res of pageResults) {
@@ -222,8 +273,9 @@ export function createConfluenceAdapter({
 
       const verifiedRemovedConfluenceIds = [];
       if (missingOldIds.length > 0) {
+        didNetworkFetch = true;
         const probes = await mapWithConcurrency(missingOldIds, concurrency, async (oldId) => {
-          const probe = await fetchPageSafe(oldId, false);
+          const probe = await fetchPageSafe(oldId, false, reqTimeout);
           return { oldId, probe };
         });
 
@@ -240,6 +292,7 @@ export function createConfluenceAdapter({
         ok: true,
         pages: pageResults.map((r) => r.page),
         verifiedRemovedConfluenceIds,
+        didNetworkFetch,
       };
     },
   };

@@ -1,5 +1,6 @@
 # Bitbucket Pipelines Gate: Block PR merges when Jira + Confluence context checkpoint has drifted or expired
-# Zero Jira API tokens required in CI — verifies embedded SHA-256 Merkle proofs offline!
+# Zero Jira API tokens required in CI — verifies embedded SHA-256 Merkle proofs offline and binds
+# the receipt to the PR branch's Jira issue key to block cross-issue receipt replay!
 image: node:24-alpine
 
 pipelines:
@@ -8,5 +9,11 @@ pipelines:
       - step:
           name: Verify Context Checkpoint Merkle Receipt
           script:
+            - ISSUE_KEY=$(printf "%s" "$BITBUCKET_BRANCH" | grep -Eo '[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}' | head -n 1 || true)
+            - |
+              if [ -z "$ISSUE_KEY" ]; then
+                echo "[Context Checkpoint CI Gate FAILED] MISSING_ISSUE_KEY: Branch name must include a Jira issue key (e.g. feature/PROJ-123)." >&2
+                exit 1
+              fi
             - printf "%s" "$BITBUCKET_PR_DESCRIPTION" > .pr-body.md
-            - node cli/verify-receipt.mjs .pr-body.md --max-age-minutes 240
+            - node cli/verify-receipt.mjs --file .pr-body.md --issue "$ISSUE_KEY" --max-age-minutes 240

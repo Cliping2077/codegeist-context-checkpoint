@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   createCheckpointStore,
   buildConfluenceIndexKey,
+  buildSiteConfluenceIndexKey,
   buildCheckpointKey,
   buildProjectIndexKey,
   computeOwnerHash,
@@ -163,8 +164,8 @@ test('v5.0 Bidirectional Confluence Reverse-Impact Index maintains zero plaintex
   assert.equal(cap.ok, true);
 
   // Verify KVS reverse index stores ZERO plaintext titles/summaries/accountIds
-  const cKey = buildConfluenceIndexKey({ installScope: cloudId, accountId, pageId: '4227350' });
-  assert.ok(cKey.length <= 71, 'Confluence reverse index KVS key must stay <= 71 chars');
+  const cKey = buildSiteConfluenceIndexKey({ installScope: cloudId, pageId: '4227350' });
+  assert.ok(cKey.length <= 100, 'Confluence reverse index KVS key must stay <= 100 chars (Forge KVS limit)');
   const rawIndexJson = JSON.stringify(kvs.rawMap.get(cKey));
   assert.equal(rawIndexJson.includes('Invoice Export'), false, 'Zero plaintext title in KVS');
   assert.equal(rawIndexJson.includes('alice-engineer'), false, 'Zero plaintext accountId in KVS');

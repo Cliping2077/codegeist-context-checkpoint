@@ -1,4 +1,4 @@
-// Forge Custom UI Resolver entry point for jira:issuePanel (v2.0 Multi-Slot + Audit + Receipts).
+// Forge Custom UI Resolver entry point for jira:issuePanel (Multi-Slot + Audit + Merkle Receipts).
 import ResolverPkg from '@forge/resolver';
 import { createCheckpointService } from './service.mjs';
 import { canonicalizeInstallScope } from './checkpointStore.mjs';
@@ -19,6 +19,7 @@ export function extractTrustedPanelContext(req) {
     (typeof ctx.installContext === 'string' && ctx.installContext.trim()) ||
     '';
   const installScope = canonicalizeInstallScope(rawScope);
+  const siteUrl = typeof ctx.siteUrl === 'string' && ctx.siteUrl.trim() ? ctx.siteUrl.trim() : null;
   const issue = ctx.extension?.issue;
   const issueId = issue?.id !== undefined && issue?.id !== null ? String(issue.id).trim() : '';
   const issueKey = typeof issue?.key === 'string' ? issue.key.trim() : null;
@@ -39,7 +40,7 @@ export function extractTrustedPanelContext(req) {
 
   return {
     ok: true,
-    principal: { accountId, installScope },
+    principal: { accountId, installScope, ...(siteUrl ? { siteUrl } : {}) },
     trustedAnchorId: issueId,
     trustedIssueKey: issueKey,
   };
@@ -103,10 +104,16 @@ export function createResolverHandlers(service = createCheckpointService()) {
       const trusted = extractTrustedPanelContext(req);
       if (!trusted.ok) return untrustedFailure();
       const slot = req?.payload?.slot || 'default';
+      const projMatch =
+        typeof trusted.trustedIssueKey === 'string'
+          ? trusted.trustedIssueKey.match(/^([A-Z][A-Z0-9_]{0,19})-[1-9]/i)
+          : null;
+      const projectKey = projMatch ? projMatch[1].toUpperCase() : null;
       const result = await service.deleteCheckpoint({
         principal: trusted.principal,
         trustedAnchorId: trusted.trustedAnchorId,
         slot,
+        projectKey,
       });
       return { ...result, issueKey: trusted.trustedIssueKey };
     },

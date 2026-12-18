@@ -5,9 +5,16 @@
 // Verifies embedded `ccp-receipt-v3` SHA-256 Merkle trees & inclusion proofs 100% offline
 // without requiring Jira API credentials or external network egress in CI.
 import fs from 'node:fs';
-import { computeMerkleTree, verifyMerkleProof } from '../src/core/receipt.mjs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  computeMerkleTree,
+  computeReceiptClaimCommitment,
+  verifyMerkleProof,
+} from '../src/core/receipt.mjs';
 
 const RECEIPT_REGEX = /<!--\s*context-checkpoint-receipt-v3:\s*(\{[\s\S]*?\})\s*-->/;
+const RECEIPT_GLOBAL_REGEX = /<!--\s*context-checkpoint-receipt-v3:\s*(\{[\s\S]*?\})\s*-->/g;
 
 export function verifyReceiptMarkdown(
   markdownText,
@@ -17,14 +24,22 @@ export function verifyReceiptMarkdown(
     return { ok: false, code: 'EMPTY_INPUT', reason: 'Input text is empty.' };
   }
 
-  const match = markdownText.match(RECEIPT_REGEX);
-  if (!match) {
+  const allMatches = [...markdownText.matchAll(RECEIPT_GLOBAL_REGEX)];
+  if (allMatches.length === 0) {
     return {
       ok: false,
       code: 'MISSING_RECEIPT_ENVELOPE',
       reason: 'No context-checkpoint-receipt-v3 envelope found in PR description or commit body.',
     };
   }
+  if (allMatches.length > 1) {
+    return {
+      ok: false,
+      code: 'MULTIPLE_RECEIPT_ENVELOPES',
+      reason: 'Ambiguous input: multiple context-checkpoint-receipt-v3 envelopes found in PR body.',
+    };
+  }
+  const match = allMatches[0];
 
   let env;
   try {
@@ -41,32 +56,42 @@ export function verifyReceiptMarkdown(
     return { ok: false, code: 'UNSUPPORTED_SCHEMA', reason: 'Unsupported receipt schema version.' };
   }
 
-  if (
-    typeof expectedIssueKey === 'string' &&
-    expectedIssueKey.trim() &&
-    String(env.issueKey || '').trim().toUpperCase() !== expectedIssueKey.trim().toUpperCase()
-  ) {
-    return {
-      ok: false,
-      code: 'ISSUE_KEY_MISMATCH',
-      reason: `Receipt belongs to issue "${env.issueKey}" instead of expected "${expectedIssueKey.trim().toUpperCase()}" (replay prevented).`,
-      issueKey: env.issueKey,
-      slot: env.slot,
-    };
+  if (expectedIssueKey !== null && expectedIssueKey !== undefined) {
+    if (typeof expectedIssueKey !== 'string' || !expectedIssueKey.trim()) {
+      return {
+        ok: false,
+        code: 'INVALID_EXPECTED_ISSUE',
+        reason: 'Expected --issue flag cannot be empty when provided.',
+      };
+    }
+    if (String(env.issueKey || '').trim().toUpperCase() !== expectedIssueKey.trim().toUpperCase()) {
+      return {
+        ok: false,
+        code: 'ISSUE_KEY_MISMATCH',
+        reason: `Receipt belongs to issue "${env.issueKey}" instead of expected "${expectedIssueKey.trim().toUpperCase()}" (replay prevented).`,
+        issueKey: env.issueKey,
+        slot: env.slot,
+      };
+    }
   }
 
-  if (
-    typeof expectedSlot === 'string' &&
-    expectedSlot.trim() &&
-    String(env.slot || '').trim().toLowerCase() !== expectedSlot.trim().toLowerCase()
-  ) {
-    return {
-      ok: false,
-      code: 'SLOT_MISMATCH',
-      reason: `Receipt belongs to slot "${env.slot}" instead of expected "${expectedSlot.trim().toLowerCase()}".`,
-      issueKey: env.issueKey,
-      slot: env.slot,
-    };
+  if (expectedSlot !== null && expectedSlot !== undefined) {
+    if (typeof expectedSlot !== 'string' || !expectedSlot.trim()) {
+      return {
+        ok: false,
+        code: 'INVALID_EXPECTED_SLOT',
+        reason: 'Expected --slot flag cannot be empty when provided.',
+      };
+    }
+    if (String(env.slot || '').trim().toLowerCase() !== expectedSlot.trim().toLowerCase()) {
+      return {
+        ok: false,
+        code: 'SLOT_MISMATCH',
+        reason: `Receipt belongs to slot "${env.slot}" instead of expected "${expectedSlot.trim().toLowerCase()}".`,
+        issueKey: env.issueKey,
+        slot: env.slot,
+      };
+    }
   }
 
   if (env.status !== 'UNCHANGED') {
@@ -94,13 +119,23 @@ export function verifyReceiptMarkdown(
   if (
     !Array.isArray(env.leaves) ||
     env.leaves.length === 0 ||
+    !env.leaves.every((lf) => typeof lf === 'string' && lf.trim().length > 0) ||
     !Array.isArray(env.proofs) ||
     env.proofs.length !== env.leaves.length
   ) {
     return {
       ok: false,
       code: 'MISSING_MERKLE_LEAVES',
-      reason: 'Receipt is missing Merkle leaf hashes or inclusion proofs.',
+      reason: 'Receipt is missing valid Merkle leaf strings or inclusion proofs.',
+    };
+  }
+
+  // Prevent CVE-2012-2459 odd-leaf duplication second-preimage / leaf-count malleability
+  if (new Set(env.leaves).size !== env.leaves.length) {
+    return {
+      ok: false,
+      code: 'DUPLICATE_MERKLE_LEAVES',
+      reason: 'Duplicate Merkle leaves detected in receipt (odd-leaf duplication malleability blocked).',
     };
   }
 
@@ -115,9 +150,14 @@ export function verifyReceiptMarkdown(
     };
   }
 
-  // Verify every single leaf's Merkle inclusion proof
+  // Verify every single leaf's Merkle inclusion proof (including exact depth & index parity)
   for (let i = 0; i < env.leaves.length; i++) {
-    if (!verifyMerkleProof(env.leaves[i], env.proofs[i], env.liveMerkleRoot)) {
+    if (
+      !verifyMerkleProof(env.leaves[i], env.proofs[i], env.liveMerkleRoot, {
+        leafIndex: i,
+        totalLeaves: env.leaves.length,
+      })
+    ) {
       return {
         ok: false,
         code: 'INVALID_INCLUSION_PROOF',
@@ -135,6 +175,25 @@ export function verifyReceiptMarkdown(
     };
   }
 
+  const expectedClaimCommitment = computeReceiptClaimCommitment({
+    issueKey: env.issueKey,
+    slot: env.slot,
+    status: env.status,
+    checkpointAt: env.checkpointAt || null,
+    checkedAt: env.checkedAt || null,
+    baselineMerkleRoot: env.baselineMerkleRoot || null,
+    liveMerkleRoot: env.liveMerkleRoot || null,
+    leaves: env.leaves,
+  });
+  if (!env.claimCommitment || env.claimCommitment !== expectedClaimCommitment) {
+    return {
+      ok: false,
+      code: 'TAMPERED_CLAIM_BINDING',
+      reason:
+        'Receipt envelope metadata (issueKey, slot, status, or timestamps) does not match cryptographic claim commitment.',
+    };
+  }
+
   const checkedMs = Date.parse(env.checkedAt || '');
   if (!Number.isFinite(checkedMs)) {
     return {
@@ -144,7 +203,23 @@ export function verifyReceiptMarkdown(
     };
   }
 
-  if (Number.isFinite(maxAgeMinutes) && maxAgeMinutes > 0) {
+  if (checkedMs > nowMs + 5 * 60_000) {
+    return {
+      ok: false,
+      code: 'FUTURE_TIMESTAMP_INVALID',
+      reason: 'Receipt checkedAt timestamp is in the future beyond 5-minute clock-skew tolerance.',
+    };
+  }
+
+  if (!Number.isFinite(maxAgeMinutes) || maxAgeMinutes < 0) {
+    return {
+      ok: false,
+      code: 'INVALID_MAX_AGE',
+      reason: 'maxAgeMinutes must be a non-negative finite number.',
+    };
+  }
+
+  if (maxAgeMinutes > 0) {
     const ageMinutes = (nowMs - checkedMs) / 60_000;
     if (ageMinutes > maxAgeMinutes) {
       return {
@@ -163,6 +238,7 @@ export function verifyReceiptMarkdown(
     receiptId: env.receiptId,
     merkleRoot: env.liveMerkleRoot,
     leafCount: env.leaves.length,
+    leaves: [...env.leaves],
     checkedAt: env.checkedAt,
   };
 }
@@ -173,21 +249,98 @@ export function parseVerifyCliArgs(args = []) {
   let expectedIssueKey = null;
   let expectedSlot = null;
   let jsonOutput = false;
+  let argError = null;
 
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if ((arg === '--file' || arg === '-f') && args[i + 1]) {
-      filePath = args[++i];
-    } else if (arg === '--max-age-minutes' && args[i + 1]) {
-      maxAgeMinutes = Number(args[++i]);
-    } else if (arg === '--issue' && args[i + 1]) {
-      expectedIssueKey = args[++i];
-    } else if (arg === '--slot' && args[i + 1]) {
-      expectedSlot = args[++i];
-    } else if (arg === '--json') {
+  // Normalize POSIX `--flag=value` / `-f=value` tokens so `--issue=PROJ-123` works and never fails open
+  const normalizedArgs = [];
+  for (const raw of Array.isArray(args) ? args : []) {
+    const token = String(raw ?? '');
+    if (token.startsWith('--') && token.includes('=')) {
+      const eqIdx = token.indexOf('=');
+      normalizedArgs.push(token.slice(0, eqIdx), token.slice(eqIdx + 1));
+    } else if (token.startsWith('-f=')) {
+      normalizedArgs.push('-f', token.slice(3));
+    } else {
+      normalizedArgs.push(token);
+    }
+  }
+
+  const takeValue = (flag, idx) => {
+    const val = normalizedArgs[idx + 1];
+    if (
+      val === undefined ||
+      typeof val !== 'string' ||
+      !val.trim() ||
+      val.trim().startsWith('-')
+    ) {
+      if (!argError) {
+        argError = {
+          code: 'INVALID_CLI_ARGUMENT',
+          reason: `CLI flag "${flag}" requires a non-empty value.`,
+        };
+      }
+      return null;
+    }
+    return val;
+  };
+
+  for (let i = 0; i < normalizedArgs.length; i++) {
+    const arg = normalizedArgs[i];
+    if (arg === '--json') {
       jsonOutput = true;
-    } else if (!arg.startsWith('--') && !filePath) {
+    } else if (arg === '--file' || arg === '-f') {
+      const v = takeValue(arg, i);
+      if (v !== null) {
+        filePath = v;
+        i++;
+      }
+    } else if (arg === '--max-age-minutes') {
+      const v = takeValue(arg, i);
+      if (v !== null) {
+        i++;
+        const parsedNum = Number(v);
+        if (!Number.isFinite(parsedNum) || parsedNum < 0) {
+          if (!argError) {
+            argError = {
+              code: 'INVALID_CLI_ARGUMENT',
+              reason: 'CLI flag "--max-age-minutes" must be a non-negative finite number.',
+            };
+          }
+          maxAgeMinutes = Number.NaN;
+        } else {
+          maxAgeMinutes = parsedNum;
+        }
+      } else {
+        maxAgeMinutes = Number.NaN;
+      }
+    } else if (arg === '--issue') {
+      const v = takeValue(arg, i);
+      if (v !== null) {
+        expectedIssueKey = v;
+        i++;
+      }
+    } else if (arg === '--slot') {
+      const v = takeValue(arg, i);
+      if (v !== null) {
+        expectedSlot = v;
+        i++;
+      }
+    } else if (arg.startsWith('-')) {
+      if (!argError) {
+        argError = {
+          code: 'INVALID_CLI_ARGUMENT',
+          reason: `Unknown CLI flag "${arg}". Supported flags: --file (-f), --issue, --slot, --max-age-minutes, --json.`,
+        };
+      }
+    } else if (!filePath && arg.trim()) {
       filePath = arg;
+    } else {
+      if (!argError) {
+        argError = {
+          code: 'INVALID_CLI_ARGUMENT',
+          reason: `Unexpected extra positional argument "${arg}".`,
+        };
+      }
     }
   }
 
@@ -197,14 +350,43 @@ export function parseVerifyCliArgs(args = []) {
     expectedIssueKey,
     expectedSlot,
     jsonOutput,
+    argError,
   };
 }
 
-if (process.argv[1]?.endsWith('verify-receipt.mjs')) {
+const isDirectCliEntry =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectCliEntry) {
   const parsed = parseVerifyCliArgs(process.argv.slice(2));
-  const text = parsed.filePath
-    ? fs.readFileSync(parsed.filePath, 'utf8')
-    : fs.readFileSync(0, 'utf8');
+  if (parsed.argError) {
+    if (parsed.jsonOutput) {
+      console.log(JSON.stringify({ ok: false, ...parsed.argError }));
+    } else {
+      console.error(`[Context Checkpoint CI Gate FAILED] ${parsed.argError.code}: ${parsed.argError.reason}`);
+    }
+    process.exit(1);
+  }
+
+  let text = '';
+  try {
+    text = parsed.filePath
+      ? fs.readFileSync(parsed.filePath, 'utf8')
+      : fs.readFileSync(0, 'utf8');
+  } catch (err) {
+    const readErr = {
+      ok: false,
+      code: 'FILE_READ_ERROR',
+      reason: `Unable to read receipt input${parsed.filePath ? ` "${parsed.filePath}"` : ''}: ${err?.message || 'read failed'}`,
+    };
+    if (parsed.jsonOutput) {
+      console.log(JSON.stringify(readErr));
+    } else {
+      console.error(`[Context Checkpoint CI Gate FAILED] ${readErr.code}: ${readErr.reason}`);
+    }
+    process.exit(1);
+  }
 
   const res = verifyReceiptMarkdown(text, {
     maxAgeMinutes: parsed.maxAgeMinutes,

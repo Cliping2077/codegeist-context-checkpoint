@@ -1,4 +1,4 @@
-// Native Zero-Trust Forge Product Event Trigger (`trigger` module — v9.0).
+// Native Zero-Trust Forge Product Event Trigger (`trigger` module).
 // Listens to `avi:jira:updated:issue` and `avi:confluence:updated:page` to record
 // privacy-safe, SHA-256 keyed numeric mutation pulses in Forge KVS (`storage:app`).
 //

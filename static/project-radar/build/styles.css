@@ -1,5 +1,6 @@
-/* Native Atlassian Design Token theme sheet v2.0 (Issue Cockpit + SVG Topology + Project Drift Radar)
- * Strict Forge CSP compliant: zero inline style attributes required anywhere. */
+/* Context Checkpoint — Atlassian Design Token Stylesheet
+ * Surfaces: Jira Issue Panel, Jira Project Context Drift Radar, Confluence Spec Lock Radar.
+ * Strict Forge Custom UI CSP compliant: zero inline style attributes required anywhere. */
 :root {
   --cp-surface: var(--ds-surface, #ffffff);
   --cp-surface-sunken: var(--ds-surface-sunken, #f7f8f9);
@@ -73,58 +74,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.cp-shell {
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-width: 100%;
-  overflow-x: hidden;
-}
-
-.cp-radar-shell {
-  padding: 24px 28px;
-  max-width: 1200px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.cp-topbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--cp-border);
-}
-
-.cp-title-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.cp-title {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  margin: 0;
-  color: var(--cp-text);
-}
-
-.cp-radar-title {
-  font-size: 21px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  margin: 0;
-  color: var(--cp-text);
-}
-
+/* Badges, Pills, Buttons, and Inputs */
 .cp-key-pill {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
@@ -144,89 +94,6 @@ body {
   background-color: var(--cp-info-bg);
   color: var(--cp-info-text);
   border: 1px solid rgba(37, 99, 235, 0.22);
-}
-
-.cp-slotbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background-color: var(--cp-surface-sunken);
-  border: 1px solid var(--cp-border);
-}
-
-.cp-slot-pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-
-.cp-slot-btn {
-  appearance: none;
-  border: 1px solid transparent;
-  background-color: transparent;
-  color: var(--cp-text-subtle);
-  border-radius: 999px;
-  padding: 3px 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.cp-slot-btn:hover {
-  background-color: var(--cp-neutral-bg);
-  color: var(--cp-text);
-}
-
-.cp-slot-btn-active {
-  background-color: var(--cp-brand-bg);
-  color: var(--cp-brand-text);
-  border-color: var(--cp-brand-bg);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(12, 102, 228, 0.28);
-}
-
-.cp-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  border-bottom: 1px solid var(--cp-border);
-}
-
-.cp-tab {
-  appearance: none;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  padding: 8px 12px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--cp-text-subtle);
-  cursor: pointer;
-  transition: color 0.14s ease, border-color 0.14s ease;
-}
-
-.cp-tab:hover {
-  color: var(--cp-text);
-}
-
-.cp-tab-active {
-  color: var(--cp-info-text);
-  border-bottom-color: var(--cp-brand-bg);
-}
-
-.cp-timestamps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 11px;
-  color: var(--cp-text-subtlest);
 }
 
 .cp-actions {
@@ -277,6 +144,18 @@ body {
   border-color: rgba(220, 38, 38, 0.32);
 }
 
+.cp-btn-delta {
+  background-color: var(--cp-text);
+  border-color: var(--cp-text);
+  color: var(--cp-surface);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(9, 30, 66, 0.16);
+}
+
+.cp-btn-delta:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
 .cp-btn-link {
   background: none;
   border: none;
@@ -293,6 +172,37 @@ body {
   text-decoration: underline;
 }
 
+.cp-input {
+  appearance: none;
+  border: 1px solid var(--cp-border-bold);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  background-color: var(--cp-surface);
+  color: var(--cp-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.cp-search-input {
+  appearance: none;
+  border: 1px solid var(--cp-border-bold);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  background-color: var(--cp-surface);
+  color: var(--cp-text);
+  min-width: 180px;
+}
+
+.cp-sr-copy {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Status Banners, Lozenges, and Alerts */
 .cp-banner {
   border-radius: 12px;
   padding: 14px 16px;
@@ -331,12 +241,11 @@ body {
   border-left-width: 3.5px;
 }
 
-.cp-banner-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.cp-banner-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cp-text);
+  overflow-wrap: anywhere;
 }
 
 .cp-lozenge {
@@ -378,18 +287,11 @@ body {
   border: 1px solid rgba(37, 99, 235, 0.24);
 }
 
-.cp-banner-text {
-  margin: 0;
-  font-size: 12px;
-  color: var(--cp-text);
-  overflow-wrap: anywhere;
-}
-
 .cp-confirm-box {
   border: 1px solid var(--cp-warning-border);
   background-color: var(--cp-warning-bg);
-  border-radius: 4px;
-  padding: 9px 10px;
+  border-radius: 8px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -397,7 +299,7 @@ body {
 
 .cp-confirm-text {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--cp-text);
 }
@@ -406,53 +308,13 @@ body {
   border: 1px solid var(--cp-danger-border);
   background-color: var(--cp-danger-bg);
   color: var(--cp-danger-text);
-  border-radius: 4px;
-  padding: 8px 10px;
-  font-size: 12px;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
   font-weight: 500;
-}
-
-.cp-section {
-  border: 1px solid var(--cp-border);
-  border-radius: 4px;
-  background-color: var(--cp-surface-raised);
-  overflow: hidden;
-}
-
-.cp-section-header {
-  padding: 7px 10px;
-  background-color: var(--cp-surface-sunken);
-  border-bottom: 1px solid var(--cp-border);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--cp-text-subtle);
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-}
-
-.cp-row {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--cp-border);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-.cp-row:last-child {
-  border-bottom: none;
-}
-
-.cp-row-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .cp-row-label {
@@ -467,19 +329,19 @@ body {
 }
 
 .cp-row-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--cp-text-subtlest);
   overflow-wrap: anywhere;
 }
 
 .cp-preview {
   margin: 2px 0 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   background-color: var(--cp-surface-sunken);
   border: 1px solid var(--cp-border);
-  border-radius: 3px;
+  border-radius: 6px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--cp-text-subtle);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -489,7 +351,7 @@ body {
 
 .cp-hash {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--cp-text-subtlest);
   overflow-wrap: anywhere;
 }
@@ -500,208 +362,29 @@ body {
   gap: 4px;
 }
 
-.cp-diff-list {
-  margin: 4px 0 0;
-  padding: 6px 10px 6px 24px;
-  background-color: var(--cp-warning-bg);
-  border: 1px solid var(--cp-warning-border);
-  border-radius: 3px;
-  font-size: 11px;
-  color: var(--cp-warning-text);
+/* Status Dots & Integrity Ring */
+.cp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
 }
 
-/* SVG Topology Graph classes (zero inline styles!) */
-.cp-topology-wrap {
-  padding: 10px;
-  background-color: var(--cp-surface-sunken);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.cp-dot-same {
+  background-color: var(--cp-success-border);
 }
 
-.cp-topology-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  background-color: var(--cp-surface);
-  border: 1px solid var(--cp-border);
-  border-radius: 4px;
+.cp-dot-changed {
+  background-color: var(--cp-warning-border);
 }
 
-.cp-svg-edge {
-  stroke: var(--cp-border-bold);
-  stroke-width: 1.6;
-  fill: none;
+.cp-dot-unknown {
+  background-color: var(--cp-danger-border);
 }
 
-.cp-svg-edge-changed {
-  stroke: var(--cp-warning-border);
-  stroke-width: 2.2;
-  stroke-dasharray: 4 2;
-  fill: none;
-}
-
-.cp-svg-node-none {
-  fill: var(--cp-surface-sunken);
-  stroke: var(--cp-border-bold);
-  stroke-width: 1.5;
-}
-
-.cp-svg-node-same {
-  fill: var(--cp-success-bg);
-  stroke: var(--cp-success-border);
-  stroke-width: 1.8;
-}
-
-.cp-svg-node-changed {
-  fill: var(--cp-warning-bg);
-  stroke: var(--cp-warning-border);
-  stroke-width: 2;
-}
-
-.cp-svg-node-unknown {
-  fill: var(--cp-danger-bg);
-  stroke: var(--cp-danger-border);
-  stroke-width: 2;
-}
-
-.cp-svg-node-info {
-  fill: var(--cp-info-bg);
-  stroke: var(--cp-info-border);
-  stroke-width: 1.8;
-}
-
-.cp-svg-title {
-  fill: var(--cp-text);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.cp-svg-sub {
-  fill: var(--cp-text-subtle);
-  font-size: 9.5px;
-}
-
-/* Project Drift Radar KPI Grid & Table */
-.cp-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
-}
-
-.cp-kpi-card {
-  border: 1px solid var(--cp-border);
-  border-radius: 4px;
-  padding: 12px 14px;
-  background-color: var(--cp-surface-raised);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.cp-kpi-label {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--cp-text-subtlest);
-}
-
-.cp-kpi-value {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--cp-text);
-}
-
-.cp-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-  border: 1px solid var(--cp-border);
-  border-radius: 4px;
-  background-color: var(--cp-surface-raised);
-}
-
-.cp-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.cp-table th {
-  text-align: left;
-  padding: 9px 12px;
-  background-color: var(--cp-surface-sunken);
-  border-bottom: 1px solid var(--cp-border);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: var(--cp-text-subtle);
-}
-
-.cp-table td {
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--cp-border);
-  vertical-align: top;
-}
-
-.cp-table tr:last-child td {
-  border-bottom: none;
-}
-
-.cp-footnote {
-  font-size: 11px;
-  color: var(--cp-text-subtlest);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.cp-sr-copy {
-  position: fixed;
-  left: -9999px;
-  top: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.cp-input {
-  appearance: none;
-  border: 1px solid var(--cp-border-bold);
-  border-radius: 5px;
-  padding: 5px 10px;
-  font-size: 12px;
-  background-color: var(--cp-surface);
-  color: var(--cp-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-/* ============ v5.0 Flagship Marketplace Polish Extensions (Zero Inline Styles!) ============ */
-.cp-conf-shell {
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 100%;
-  overflow-x: hidden;
-}
-
-.cp-hero-heading {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--cp-text);
-}
-
-.cp-verdict-layout {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.cp-verdict-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.cp-dot-none {
+  background-color: var(--cp-border-bold);
 }
 
 .cp-ring-wrap {
@@ -762,84 +445,36 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-.cp-donut-svg {
-  width: 68px;
-  height: 68px;
-  flex-shrink: 0;
-}
-
-.cp-donut-label {
-  fill: var(--cp-text);
-  font-size: 13px;
-  font-weight: 800;
-  text-anchor: middle;
-  dominant-baseline: central;
-}
-
-.cp-kpi-card-hero {
-  flex-direction: row;
-  align-items: center;
-  gap: 14px;
-  border-left: 4px solid var(--cp-brand-bg);
-}
-
-.cp-kpi-card-same {
-  border-left: 4px solid var(--cp-success-border);
-}
-
-.cp-kpi-card-changed {
-  border-left: 4px solid var(--cp-warning-border);
-}
-
-.cp-kpi-card-unknown {
-  border-left: 4px solid var(--cp-danger-border);
-}
-
-.cp-kpi-compact .cp-kpi-value {
-  font-size: 20px;
-}
-
-.cp-kpi-stack {
+/* Interactive Connected Topology & Merkle Tree SVGs */
+.cp-topology-wrap {
+  padding: 10px;
+  background-color: var(--cp-surface-sunken);
+  border-radius: 8px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  gap: 8px;
 }
 
-/* Structural ADF Section Heatmap Chips */
-.cp-heatmap-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
+.cp-svg-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
-.cp-sec-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
+.cp-topology-svg,
+.cp-merkle-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  background-color: var(--cp-surface);
   border: 1px solid var(--cp-border);
+  border-radius: 6px;
+}
+
+.cp-merkle-svg {
   background-color: var(--cp-surface-sunken);
-  color: var(--cp-text-subtle);
 }
 
-.cp-sec-chip-same {
-  border-color: var(--cp-success-border);
-  background-color: var(--cp-success-bg);
-  color: var(--cp-success-text);
-}
-
-.cp-sec-chip-changed {
-  border-color: var(--cp-warning-border);
-  background-color: var(--cp-warning-bg);
-  color: var(--cp-warning-text);
-}
-
-/* Interactive Bezier Topology & Animated Pulse */
 @keyframes cp-dash-flow {
   to {
     stroke-dashoffset: -18;
@@ -870,9 +505,50 @@ body {
   cursor: pointer;
 }
 
+.cp-svg-node-none {
+  fill: var(--cp-surface-sunken);
+  stroke: var(--cp-border-bold);
+  stroke-width: 1.5;
+}
+
+.cp-svg-node-same {
+  fill: var(--cp-success-bg);
+  stroke: var(--cp-success-border);
+  stroke-width: 1.8;
+}
+
+.cp-svg-node-changed {
+  fill: var(--cp-warning-bg);
+  stroke: var(--cp-warning-border);
+  stroke-width: 2;
+}
+
+.cp-svg-node-unknown {
+  fill: var(--cp-danger-bg);
+  stroke: var(--cp-danger-border);
+  stroke-width: 2;
+}
+
+.cp-svg-node-info {
+  fill: var(--cp-info-bg);
+  stroke: var(--cp-info-border);
+  stroke-width: 1.8;
+}
+
 .cp-svg-node-selected {
   stroke: var(--cp-brand-bg);
   stroke-width: 2.8;
+}
+
+.cp-svg-title {
+  fill: var(--cp-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cp-svg-sub {
+  fill: var(--cp-text-subtle);
+  font-size: 9.5px;
 }
 
 .cp-inspector-card {
@@ -893,102 +569,9 @@ body {
   gap: 8px;
 }
 
-/* Visual Binary Merkle Tree Diagram */
-.cp-merkle-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  background-color: var(--cp-surface-sunken);
-  border: 1px solid var(--cp-border);
-  border-radius: 6px;
-}
-
-.cp-search-input {
-  appearance: none;
-  border: 1px solid var(--cp-border-bold);
-  border-radius: 8px;
-  padding: 6px 12px;
-  font-size: 12px;
-  background-color: var(--cp-surface);
-  color: var(--cp-text);
-  min-width: 210px;
-}
-
-/* ============ v6.0 Linear x Apple Restraint Signals & Delta Recovery ============ */
-.cp-verdict-title {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  color: var(--cp-text);
-  margin: 0;
-}
-
-.cp-signal-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  margin-top: 2px;
-}
-
-.cp-signal-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--cp-text-subtle);
-}
-
-.cp-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  display: inline-block;
-  flex-shrink: 0;
-}
-
-.cp-dot-same {
-  background-color: var(--cp-success-border);
-}
-
-.cp-dot-changed {
-  background-color: var(--cp-warning-border);
-}
-
-.cp-dot-unknown {
-  background-color: var(--cp-danger-border);
-}
-
-.cp-dot-info {
-  background-color: var(--cp-brand-bg);
-}
-
-.cp-dot-none {
-  background-color: var(--cp-border-bold);
-}
-
-.cp-header-controls {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.cp-btn-delta {
-  background-color: var(--cp-text);
-  border-color: var(--cp-text);
-  color: var(--cp-surface);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(9, 30, 66, 0.16);
-}
-
-.cp-btn-delta:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-/* ============ v8.0 Bold Atlassian Editorial System (High-Contrast Type Scale · Crisp Modal & Card Measure) ============ */
+/* Primary Editorial Layout (4/8px Grid) */
 .cp-v7-shell {
-  padding: 22px 26px;
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1003,22 +586,22 @@ body {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
 .cp-v7-shell .cp-btn,
 .cp-v7-radar .cp-btn {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  padding: 9px 18px;
+  padding: 8px 16px;
   border-radius: 8px;
 }
 
 .cp-v7-shell .cp-lozenge,
 .cp-v7-radar .cp-lozenge {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
-  padding: 4px 12px;
+  padding: 4px 11px;
 }
 
 .cp-v7-shell .cp-ring-wrap {
@@ -1041,13 +624,14 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
 
 .cp-v7-brand {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -1056,7 +640,7 @@ body {
 }
 
 .cp-v7-h1 {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -1065,7 +649,7 @@ body {
 }
 
 .cp-v7-h1-lg {
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.15;
@@ -1085,11 +669,16 @@ body {
   background-color: var(--cp-surface-sunken);
   color: var(--cp-text);
   border-radius: 8px;
-  padding: 6px 30px 6px 12px;
+  padding: 6px 28px 6px 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.cp-v7-slot-select:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 .cp-v7-chevron {
@@ -1101,12 +690,13 @@ body {
   color: var(--cp-text-subtle);
 }
 
-.cp-v7-slot-select:hover {
+.cp-v7-slot-select:hover:not(:disabled) {
   border-color: var(--cp-brand-bg);
 }
 
 .cp-v7-seg {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   padding: 3px;
   gap: 2px;
@@ -1120,9 +710,9 @@ body {
   border: none;
   background: transparent;
   color: var(--cp-text-subtle);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
-  padding: 7px 14px;
+  padding: 6px 13px;
   border-radius: 7px;
   cursor: pointer;
   transition: background-color 0.14s ease, color 0.14s ease;
@@ -1139,14 +729,13 @@ body {
   box-shadow: 0 1px 3px rgba(9, 30, 66, 0.12);
 }
 
-/* Focal Point Hero Surface (Clear Contrast & Strong Hierarchy) */
 .cp-v7-hero {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 18px 22px;
+  padding: 16px 20px;
   border-radius: 12px;
   border: 1px solid var(--cp-border);
   border-left: 4px solid var(--cp-border-bold);
@@ -1178,12 +767,12 @@ body {
 }
 
 .cp-v7-diff-list {
-  margin: 8px 0 0;
+  margin: 6px 0 0;
   padding-left: 18px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.45;
   color: var(--cp-warning-text);
@@ -1194,26 +783,26 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding-top: 12px;
   border-top: 1px solid var(--cp-border);
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--cp-text-subtlest);
 }
 
 .cp-v7-footer-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-right: -10px;
+  gap: 4px;
 }
 
 .cp-v7-hero-left {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   flex: 1;
-  min-width: 260px;
+  min-width: 240px;
 }
 
 .cp-v7-hero-copy {
@@ -1227,11 +816,11 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .cp-v7-hero-title {
-  font-size: 21px;
+  font-size: 19.5px;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.25;
@@ -1240,7 +829,7 @@ body {
 }
 
 .cp-v7-hero-sub {
-  font-size: 14.5px;
+  font-size: 14px;
   line-height: 1.48;
   color: var(--cp-text-subtle);
   margin: 0;
@@ -1250,7 +839,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .cp-v7-btn-ghost {
@@ -1258,9 +847,9 @@ body {
   border: none;
   background: transparent;
   color: var(--cp-text-subtle);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  padding: 6px 10px;
+  padding: 5px 9px;
   border-radius: 7px;
   cursor: pointer;
 }
@@ -1270,18 +859,16 @@ body {
   color: var(--cp-text);
 }
 
-/* Bold Section Headings + Crisp Solid Atlassian Cards (Zero Squinting!) */
 .cp-v7-section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .cp-v7-kicker {
-  font-size: 17px;
+  font-size: 15.5px;
   font-weight: 700;
   letter-spacing: -0.015em;
-  text-transform: none;
   color: var(--cp-text);
 }
 
@@ -1295,8 +882,8 @@ body {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  padding: 14px 18px;
+  gap: 14px;
+  padding: 13px 16px;
   border-radius: 10px;
   border: 1px solid var(--cp-border);
   background-color: var(--cp-surface);
@@ -1306,15 +893,15 @@ body {
 .cp-v7-item-left {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 11px;
   min-width: 0;
   flex: 1;
 }
 
 .cp-v7-item-dot {
-  margin-top: 7px;
-  width: 9px;
-  height: 9px;
+  margin-top: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 .cp-v7-item-body {
@@ -1325,7 +912,7 @@ body {
 }
 
 .cp-v7-item-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.35;
@@ -1338,21 +925,22 @@ body {
 
 .cp-v7-item-title .cp-btn-link {
   font-family: inherit;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.015em;
 }
 
 .cp-v7-item-sub {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.48;
   color: var(--cp-text-subtle);
 }
 
 .cp-v7-item-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
   padding-top: 2px;
 }
@@ -1362,7 +950,7 @@ body {
 }
 
 .cp-v7-disclosure summary {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--cp-text-subtle);
   cursor: pointer;
@@ -1374,13 +962,12 @@ body {
   color: var(--cp-text);
 }
 
-/* Linear-Style Inline Metric Bar for Project Radar */
 .cp-v7-stat-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 28px;
-  padding: 20px 24px;
+  padding: 18px 22px;
   border-radius: 12px;
   background-color: var(--cp-surface-sunken);
   border: 1px solid var(--cp-border);
@@ -1390,7 +977,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 36px;
+  gap: 32px;
 }
 
 .cp-v7-stat {
@@ -1400,7 +987,7 @@ body {
 }
 
 .cp-v7-stat-num {
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.03em;
   color: var(--cp-text);
@@ -1408,7 +995,7 @@ body {
 }
 
 .cp-v7-stat-lbl {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--cp-text-subtle);
   display: inline-flex;
@@ -1433,35 +1020,35 @@ body {
 
 .cp-v7-radar .cp-search-input,
 .cp-v7-radar .cp-input {
-  font-size: 14px;
-  padding: 8px 12px;
+  font-size: 13.5px;
+  padding: 7px 12px;
 }
 
 .cp-v7-meta-line {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--cp-text-subtlest);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 .cp-v7-proof-stack {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
 }
 
 .cp-v7-proof-block {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid var(--cp-border);
 }
 
-/* v9.0 Interactive Judge Sandbox Ribbon & In-Browser Merkle Verifier (Strict 4/8px Grid) */
+/* Interactive Judge Walkthrough Ribbon & In-Browser Merkle Verifier */
 .cp-v9-sandbox-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1479,7 +1066,7 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--cp-info-text);
 }
@@ -1524,10 +1111,86 @@ body {
   font-weight: 600;
 }
 
+.cp-v9-verify-warn {
+  border-color: rgba(217, 119, 6, 0.38);
+  background-color: var(--cp-warning-bg);
+  color: var(--cp-warning-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .cp-v9-verify-fail {
   border-color: rgba(220, 38, 38, 0.35);
   background-color: var(--cp-danger-bg);
   color: var(--cp-danger-text);
   font-size: 13px;
   font-weight: 600;
+}
+
+/* Narrow Jira Right-Sidebar & Compact Viewport Responsive Rules (340px - 540px) */
+@media (max-width: 540px) {
+  .cp-v7-shell,
+  .cp-v7-radar {
+    padding: 14px 14px;
+    gap: 12px;
+  }
+
+  .cp-v7-h1 {
+    font-size: 18px;
+  }
+
+  .cp-v7-h1-lg {
+    font-size: 20px;
+  }
+
+  .cp-v7-hero {
+    padding: 12px 14px;
+    gap: 12px;
+  }
+
+  .cp-v7-hero-left {
+    min-width: 0;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .cp-v7-shell .cp-ring-wrap,
+  .cp-v7-shell .cp-ring-svg {
+    width: 52px;
+    height: 52px;
+  }
+
+  .cp-v7-hero-title {
+    font-size: 16.5px;
+  }
+
+  .cp-v7-hero-sub {
+    font-size: 13px;
+  }
+
+  .cp-v7-item {
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 13px;
+  }
+
+  .cp-v7-item-right {
+    padding-left: 19px;
+  }
+
+  .cp-v7-shell .cp-btn,
+  .cp-v7-radar .cp-btn {
+    font-size: 12.5px;
+    padding: 7px 12px;
+  }
+
+  .cp-v7-seg-btn {
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+
+  .cp-topology-svg,
+  .cp-merkle-svg {
+    min-width: 520px;
+  }
 }

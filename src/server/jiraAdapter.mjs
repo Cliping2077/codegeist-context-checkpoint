@@ -5,6 +5,7 @@ import { isValidIssueId, hashValue, LIMITS, REASON_CODES } from '../core/checkpo
 import {
   analyzeDescriptionStructure,
   extractConfluencePageIds,
+  normalizeTenantHostname,
 } from '../core/adfAnalyzer.mjs';
 import { createConfluenceAdapter } from './confluenceAdapter.mjs';
 
@@ -146,9 +147,21 @@ async function createDefaultForgeRequesters() {
           headers: { Accept: 'application/json' },
         });
     },
-    async searchProjectIssuesJql(projectKey, maxResults = 15) {
+    async requestJiraServerInfo() {
+      return api
+        .asUser()
+        .requestJira(route`/rest/api/3/serverInfo`, {
+          headers: { Accept: 'application/json' },
+        });
+    },
+    async searchProjectIssuesJql(projectKey, maxResults = 15, excludeIds = []) {
       const safeProj = String(projectKey).trim().toUpperCase();
-      const jql = `project = "${safeProj}" ORDER BY updated DESC`;
+      const validExcludes = Array.isArray(excludeIds)
+        ? excludeIds.filter((id) => isValidIssueId(String(id))).slice(0, 50)
+        : [];
+      const excludeClause =
+        validExcludes.length > 0 ? ` AND id NOT IN (${validExcludes.join(',')})` : '';
+      const jql = `project = "${safeProj}" AND statusCategory != Done${excludeClause} ORDER BY updated DESC`;
       const fields = 'summary,status,issuelinks,subtasks,parent';
       return api
         .asUser()
@@ -167,19 +180,26 @@ function extractProjectKeyFromIssueKey(issueKey) {
 }
 
 function anchorQuickSignature(parsedAnchor, remoteLinkPageIds = []) {
+  const bigCap = 8 * 1024 * 1024;
   return [
-    hashValue(parsedAnchor.summary),
-    hashValue(parsedAnchor.description),
-    hashValue(parsedAnchor.blockingRefs.map((r) => r.id).sort()),
-    hashValue(parsedAnchor.parent ? parsedAnchor.parent.id : null),
-    hashValue(parsedAnchor.subtasks.map((s) => `${s.id}:${s.statusId}:${s.summary}`).sort()),
-    hashValue([...remoteLinkPageIds].sort()),
+    hashValue(parsedAnchor.summary, bigCap),
+    hashValue(parsedAnchor.description, bigCap),
+    hashValue(parsedAnchor.blockingRefs.map((r) => `${r.id}:${r.direction}`).sort(), bigCap),
+    hashValue(
+      parsedAnchor.parent
+        ? `${parsedAnchor.parent.id}:${parsedAnchor.parent.statusId}:${parsedAnchor.parent.summary}`
+        : null,
+      bigCap
+    ),
+    hashValue(parsedAnchor.subtasks.map((s) => `${s.id}:${s.statusId}:${s.summary}`).sort(), bigCap),
+    hashValue([...remoteLinkPageIds].sort(), bigCap),
   ].join(':');
 }
 
 export function createJiraAdapter({
   requestIssueAsUser = null,
   requestRemoteLinksAsUser = null,
+  requestServerInfoAsUser = null,
   searchProjectIssuesAsUser = null,
   confluenceAdapter = null,
   configuredBlockTypeIds = [],
@@ -189,7 +209,11 @@ export function createJiraAdapter({
 } = {}) {
   let cachedIssueRequester = requestIssueAsUser;
   let cachedRemoteLinksRequester = requestRemoteLinksAsUser;
+  let cachedServerInfoRequester = requestServerInfoAsUser;
   let cachedProjectSearcher = searchProjectIssuesAsUser;
+  // Multi-tenant warm-container isolation: cache serverInfo tenant host strictly per canonical installScope
+  const cachedServerTenantHosts = new Map();
+  const MAX_CACHED_TENANTS = 64;
   const usingCustomMockIssueRequester = Boolean(requestIssueAsUser);
 
   const resolvedConfluenceAdapter =
@@ -205,9 +229,60 @@ export function createJiraAdapter({
       const defs = await createDefaultForgeRequesters();
       cachedIssueRequester = defs.requestJiraIssue;
       if (!cachedRemoteLinksRequester) cachedRemoteLinksRequester = defs.requestJiraRemoteLinks;
+      if (!cachedServerInfoRequester) cachedServerInfoRequester = defs.requestJiraServerInfo;
       if (!cachedProjectSearcher) cachedProjectSearcher = defs.searchProjectIssuesJql;
     }
     return cachedIssueRequester;
+  }
+
+  async function resolveTenantHostFallback(
+    explicitSiteUrl = null,
+    anchorTenantHost = null,
+    installScope = null
+  ) {
+    const fromSiteUrl = normalizeTenantHostname(explicitSiteUrl);
+    if (fromSiteUrl) return fromSiteUrl;
+    if (anchorTenantHost) return anchorTenantHost;
+    if (usingCustomMockIssueRequester && !cachedServerInfoRequester) {
+      return null;
+    }
+    const scopeKey =
+      typeof installScope === 'string' && installScope.trim()
+        ? installScope.trim().toLowerCase()
+        : null;
+    if (scopeKey && cachedServerTenantHosts.has(scopeKey)) {
+      return cachedServerTenantHosts.get(scopeKey);
+    }
+
+    const fetchHostPromise = (async () => {
+      try {
+        if (!cachedServerInfoRequester) {
+          const defs = await createDefaultForgeRequesters();
+          cachedServerInfoRequester = defs.requestJiraServerInfo;
+        }
+        const resp = await withTimeout(() => cachedServerInfoRequester(), timeoutMs);
+        if (Number(resp?.status ?? 0) >= 200 && Number(resp?.status ?? 0) < 300) {
+          const info = await resp.json();
+          return normalizeTenantHostname(info?.baseUrl) || null;
+        }
+      } catch {
+        // Fall back cleanly if serverInfo is unavailable
+      }
+      return null;
+    })();
+
+    if (scopeKey) {
+      if (cachedServerTenantHosts.size >= MAX_CACHED_TENANTS) {
+        const oldestKey = cachedServerTenantHosts.keys().next().value;
+        if (oldestKey !== undefined) cachedServerTenantHosts.delete(oldestKey);
+      }
+      cachedServerTenantHosts.set(scopeKey, fetchHostPromise);
+    }
+    const resolved = await fetchHostPromise;
+    if (!resolved && scopeKey) {
+      cachedServerTenantHosts.delete(scopeKey);
+    }
+    return resolved;
   }
 
   async function getRemoteLinksRequester() {
@@ -230,12 +305,15 @@ export function createJiraAdapter({
     return cachedProjectSearcher;
   }
 
-  async function fetchIssueSafe(issueIdOrKey, fieldsCsv) {
+  async function fetchIssueSafe(issueIdOrKey, fieldsCsv, effectiveTimeoutMs = timeoutMs) {
     const requester = await getIssueRequester();
     for (let attempt = 0; attempt < 2; attempt++) {
       let response;
       try {
-        response = await withTimeout(() => requester(String(issueIdOrKey), fieldsCsv), timeoutMs);
+        response = await withTimeout(
+          () => requester(String(issueIdOrKey), fieldsCsv),
+          effectiveTimeoutMs
+        );
       } catch {
         if (attempt === 0) {
           await sleep(retryDelayMs);
@@ -271,19 +349,52 @@ export function createJiraAdapter({
     return { ok: false, category: 'transient', reasonCode: REASON_CODES.TRANSIENT_API_ERROR };
   }
 
-  async function fetchRemoteLinksSafe(issueId) {
+  async function fetchRemoteLinksSafe(issueId, effectiveTimeoutMs = timeoutMs) {
     const requester = await getRemoteLinksRequester();
-    try {
-      const resp = await withTimeout(() => requester(String(issueId)), timeoutMs);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let resp;
+      try {
+        resp = await withTimeout(() => requester(String(issueId)), effectiveTimeoutMs);
+      } catch {
+        if (attempt === 0) {
+          await sleep(retryDelayMs);
+          continue;
+        }
+        return { ok: false, category: 'transient', reasonCode: REASON_CODES.TRANSIENT_API_ERROR };
+      }
+
       const status = Number(resp?.status ?? 0);
       if (status >= 200 && status < 300) {
-        const list = await resp.json();
-        return Array.isArray(list) ? list : [];
+        try {
+          const list = await resp.json();
+          return Array.isArray(list)
+            ? { ok: true, links: list }
+            : { ok: false, category: 'malformed', reasonCode: REASON_CODES.INCOMPLETE_CONTEXT };
+        } catch {
+          return { ok: false, category: 'malformed', reasonCode: REASON_CODES.INCOMPLETE_CONTEXT };
+        }
       }
-      return [];
-    } catch {
-      return [];
+
+      if (status === 404) {
+        // Issue Linking disabled globally on site while anchor itself returned 200
+        return { ok: true, links: [] };
+      }
+
+      if (status === 401 || status === 403) {
+        return { ok: false, category: 'unavailable', reasonCode: REASON_CODES.SOURCE_UNAVAILABLE };
+      }
+
+      if (status === 429 || status >= 500) {
+        if (attempt === 0) {
+          await sleep(retryDelayMs);
+          continue;
+        }
+        return { ok: false, category: 'transient', reasonCode: REASON_CODES.TRANSIENT_API_ERROR };
+      }
+
+      return { ok: false, category: 'unavailable', reasonCode: REASON_CODES.SOURCE_UNAVAILABLE };
     }
+    return { ok: false, category: 'transient', reasonCode: REASON_CODES.TRANSIENT_API_ERROR };
   }
 
   function parseEmbeddedIssueSummary(node) {
@@ -382,7 +493,29 @@ export function createJiraAdapter({
       };
     }
 
-    const adfAnalysis = analyzeDescriptionStructure(description ?? null);
+    let adfAnalysis;
+    try {
+      adfAnalysis = analyzeDescriptionStructure(description ?? null);
+    } catch (err) {
+      return {
+        ok: false,
+        reasonCode: err?.code || REASON_CODES.FIELD_SIZE_EXCEEDED,
+        anchorMeta: { id, key, projectKey, summary, statusId, statusName },
+      };
+    }
+    let tenantHost = null;
+    if (typeof raw.self === 'string' && raw.self.includes('://')) {
+      try {
+        const candidateHost = new URL(raw.self).hostname.toLowerCase();
+        const isGatewayHost =
+          candidateHost === 'api.atlassian.com' ||
+          candidateHost === 'api.stg.atlassian.com' ||
+          candidateHost.endsWith('.api.atlassian.com');
+        tenantHost = isGatewayHost ? null : candidateHost;
+      } catch {
+        tenantHost = null;
+      }
+    }
 
     return {
       ok: true,
@@ -390,6 +523,7 @@ export function createJiraAdapter({
         id,
         key,
         projectKey,
+        tenantHost,
         summary,
         description: description ?? null,
         adfAnalysis,
@@ -418,6 +552,11 @@ export function createJiraAdapter({
       return { ok: false, reasonCode: REASON_CODES.INCOMPLETE_CONTEXT };
     }
 
+    const statusCategory =
+      typeof status?.statusCategory?.key === 'string'
+        ? status.statusCategory.key.trim().toLowerCase()
+        : null;
+
     return {
       ok: true,
       dependency: {
@@ -428,6 +567,7 @@ export function createJiraAdapter({
         description: description ?? null,
         statusId,
         statusName: statusName || statusId,
+        ...(statusCategory ? { statusCategory } : {}),
       },
     };
   }
@@ -440,10 +580,27 @@ export function createJiraAdapter({
   const ANCHOR_FIELDS_CSV = 'summary,description,status,issuelinks,parent,subtasks';
 
   return {
-    async searchProjectActiveIssues(projectKey, { maxResults = 15 } = {}) {
+    async getConfluencePageMetadata(pageId) {
+      if (typeof resolvedConfluenceAdapter?.loadSinglePageMetadata !== 'function') {
+        return { ok: false, reasonCode: REASON_CODES.CONFLUENCE_SOURCE_UNAVAILABLE };
+      }
+      return resolvedConfluenceAdapter.loadSinglePageMetadata(pageId);
+    },
+
+    async searchProjectActiveIssues(
+      projectKey,
+      { maxResults = 15, excludeIds = [], timeoutMsOverride = null } = {}
+    ) {
       const searcher = await getProjectSearcher();
+      const effectiveTimeout =
+        Number.isFinite(timeoutMsOverride) && timeoutMsOverride > 0
+          ? timeoutMsOverride
+          : timeoutMs;
       try {
-        const resp = await withTimeout(() => searcher(projectKey, maxResults), timeoutMs);
+        const resp = await withTimeout(
+          () => searcher(projectKey, maxResults, excludeIds),
+          effectiveTimeout
+        );
         const status = Number(resp?.status ?? 0);
         if (status < 200 || status >= 300) return [];
         const body = await resp.json();
@@ -477,9 +634,20 @@ export function createJiraAdapter({
 
     async loadLiveContext(
       issueIdOrKey,
-      { previousDependencyIds = [], previousConfluenceIds = [] } = {}
+      {
+        previousDependencyIds = [],
+        previousConfluenceIds = [],
+        requestMemo = null,
+        siteUrl = null,
+        installScope = null,
+        timeoutMsOverride = null,
+      } = {}
     ) {
-      const firstAnchorResp = await fetchIssueSafe(issueIdOrKey, ANCHOR_FIELDS_CSV);
+      const reqTimeout =
+        Number.isFinite(timeoutMsOverride) && timeoutMsOverride > 0
+          ? timeoutMsOverride
+          : timeoutMs;
+      const firstAnchorResp = await fetchIssueSafe(issueIdOrKey, ANCHOR_FIELDS_CSV, reqTimeout);
       if (!firstAnchorResp.ok) {
         const reasonCode =
           firstAnchorResp.category === 'transient'
@@ -498,19 +666,66 @@ export function createJiraAdapter({
       }
 
       const anchor = parsedFirst.anchor;
-      const remoteLinksBefore = await fetchRemoteLinksSafe(anchor.id);
+      anchor.tenantHost = await resolveTenantHostFallback(siteUrl, anchor.tenantHost, installScope);
+      if (requestMemo?.issues instanceof Map) {
+        requestMemo.issues.set(`dep:${anchor.id}`, {
+          settled: true,
+          promise: Promise.resolve(firstAnchorResp),
+        });
+      }
+      const remoteLinksBeforeResp = await fetchRemoteLinksSafe(anchor.id, reqTimeout);
+      if (!remoteLinksBeforeResp.ok) {
+        return {
+          ok: false,
+          reasonCode: remoteLinksBeforeResp.reasonCode,
+          anchorMeta: {
+            id: anchor.id,
+            key: anchor.key,
+            projectKey: anchor.projectKey,
+            summary: anchor.summary,
+            statusId: anchor.statusId,
+            statusName: anchor.statusName,
+          },
+        };
+      }
+      const remoteLinksBefore = remoteLinksBeforeResp.links;
       const confluencePageIdsBefore = extractConfluencePageIds({
         urls: anchor.adfAnalysis.extractedUrls,
         remoteLinks: remoteLinksBefore,
+        tenantHost: anchor.tenantHost,
       });
 
       const sigBefore = anchorQuickSignature(anchor, confluencePageIdsBefore);
+      let executedUncachedSecondaryFetch = false;
 
       const depResults = await mapWithConcurrency(
         anchor.blockingRefs,
         concurrency,
         async (ref) => {
-          const resp = await fetchIssueSafe(ref.id, 'summary,description,status');
+          const memoKey = `dep:${ref.id}`;
+          let respPromise;
+          if (requestMemo?.issues instanceof Map && requestMemo.issues.has(memoKey)) {
+            const entry = requestMemo.issues.get(memoKey);
+            if (entry && typeof entry === 'object' && 'promise' in entry) {
+              if (!entry.settled) executedUncachedSecondaryFetch = true;
+              respPromise = entry.promise;
+            } else {
+              respPromise = entry;
+            }
+          } else {
+            executedUncachedSecondaryFetch = true;
+            const memoRecord = { settled: false, promise: null };
+            respPromise = fetchIssueSafe(ref.id, 'summary,description,status', reqTimeout).finally(
+              () => {
+                memoRecord.settled = true;
+              }
+            );
+            memoRecord.promise = respPromise;
+            if (requestMemo?.issues instanceof Map) {
+              requestMemo.issues.set(memoKey, memoRecord);
+            }
+          }
+          const resp = await respPromise;
           if (!resp.ok) {
             return { ok: false, reasonCode: resp.reasonCode };
           }
@@ -553,7 +768,28 @@ export function createJiraAdapter({
       const verifiedRemovedIds = [];
       if (missingOldIds.length > 0) {
         const probeResults = await mapWithConcurrency(missingOldIds, concurrency, async (oldId) => {
-          const probe = await fetchIssueSafe(oldId, 'summary');
+          const probeMemoKey = `probe:${oldId}`;
+          let probePromise;
+          if (requestMemo?.issues instanceof Map && requestMemo.issues.has(probeMemoKey)) {
+            const entry = requestMemo.issues.get(probeMemoKey);
+            if (entry && typeof entry === 'object' && 'promise' in entry) {
+              if (!entry.settled) executedUncachedSecondaryFetch = true;
+              probePromise = entry.promise;
+            } else {
+              probePromise = entry;
+            }
+          } else {
+            executedUncachedSecondaryFetch = true;
+            const memoRecord = { settled: false, promise: null };
+            probePromise = fetchIssueSafe(oldId, 'summary', reqTimeout).finally(() => {
+              memoRecord.settled = true;
+            });
+            memoRecord.promise = probePromise;
+            if (requestMemo?.issues instanceof Map) {
+              requestMemo.issues.set(probeMemoKey, memoRecord);
+            }
+          }
+          const probe = await probePromise;
           return { oldId, probe };
         });
 
@@ -577,6 +813,8 @@ export function createJiraAdapter({
 
       const confResult = await resolvedConfluenceAdapter.loadLinkedPages(confluencePageIdsBefore, {
         previousPageIds: previousConfluenceIds,
+        requestMemo,
+        timeoutMsOverride: reqTimeout,
       });
       if (!confResult.ok) {
         return {
@@ -591,39 +829,60 @@ export function createJiraAdapter({
         };
       }
 
-      // Post-read TOCTOU guard
-      const secondAnchorResp = await fetchIssueSafe(anchor.id, ANCHOR_FIELDS_CSV);
-      if (!secondAnchorResp.ok) {
-        const reasonCode =
-          secondAnchorResp.category === 'transient'
-            ? REASON_CODES.TRANSIENT_API_ERROR
-            : REASON_CODES.ANCHOR_UNAVAILABLE;
-        return { ok: false, reasonCode };
-      }
+      // Post-read TOCTOU guard (only needed when uncached secondary Jira or Confluence HTTP fetches executed after the initial anchor read)
+      const ranSecondaryHttpFetches =
+        executedUncachedSecondaryFetch || Boolean(confResult.didNetworkFetch);
 
-      const parsedSecond = parseAnchorPayload(secondAnchorResp.data);
-      const remoteLinksAfter = await fetchRemoteLinksSafe(anchor.id);
-      const confluencePageIdsAfter = parsedSecond.ok
-        ? extractConfluencePageIds({
-            urls: parsedSecond.anchor.adfAnalysis.extractedUrls,
-            remoteLinks: remoteLinksAfter,
-          })
-        : [];
+      if (ranSecondaryHttpFetches) {
+        const secondAnchorResp = await fetchIssueSafe(anchor.id, ANCHOR_FIELDS_CSV, reqTimeout);
+        if (!secondAnchorResp.ok) {
+          const reasonCode =
+            secondAnchorResp.category === 'transient'
+              ? REASON_CODES.TRANSIENT_API_ERROR
+              : REASON_CODES.ANCHOR_UNAVAILABLE;
+          return { ok: false, reasonCode };
+        }
 
-      if (
-        !parsedSecond.ok ||
-        anchorQuickSignature(parsedSecond.anchor, confluencePageIdsAfter) !== sigBefore
-      ) {
-        return {
-          ok: false,
-          reasonCode: REASON_CODES.CONCURRENT_MODIFICATION,
-          anchorMeta: {
-            id: anchor.id,
-            key: anchor.key,
-            projectKey: anchor.projectKey,
-            summary: anchor.summary,
-          },
-        };
+        const parsedSecond = parseAnchorPayload(secondAnchorResp.data);
+        if (parsedSecond.ok) {
+          parsedSecond.anchor.tenantHost = anchor.tenantHost;
+        }
+        const remoteLinksAfterResp = await fetchRemoteLinksSafe(anchor.id, reqTimeout);
+        if (!remoteLinksAfterResp.ok) {
+          return {
+            ok: false,
+            reasonCode: remoteLinksAfterResp.reasonCode,
+            anchorMeta: {
+              id: anchor.id,
+              key: anchor.key,
+              projectKey: anchor.projectKey,
+              summary: anchor.summary,
+            },
+          };
+        }
+        const confluencePageIdsAfter = parsedSecond.ok
+          ? extractConfluencePageIds({
+              urls: parsedSecond.anchor.adfAnalysis.extractedUrls,
+              remoteLinks: remoteLinksAfterResp.links,
+              tenantHost: parsedSecond.anchor.tenantHost,
+            })
+          : [];
+
+        if (
+          !parsedSecond.ok ||
+          anchorQuickSignature(parsedSecond.anchor, confluencePageIdsAfter) !== sigBefore
+        ) {
+          return {
+            ok: false,
+            reasonCode: REASON_CODES.CONCURRENT_MODIFICATION,
+            anchorMeta: {
+              id: anchor.id,
+              key: anchor.key,
+              projectKey: anchor.projectKey,
+              summary: anchor.summary,
+            },
+          };
+        }
       }
 
       return {
@@ -650,6 +909,8 @@ export function createJiraAdapter({
             summary: d.summary,
             description: d.description,
             statusId: d.statusId,
+            ...(d.statusCategory ? { statusCategory: d.statusCategory } : {}),
+            ...(d.direction ? { direction: d.direction } : {}),
           })),
           confluencePages: confResult.pages.map((p) => ({
             id: p.id,
@@ -671,6 +932,7 @@ export function createJiraAdapter({
               level: s.level,
               headingText: s.headingText,
               blockCount: s.blockCount,
+              ...(s.previewText ? { previewText: s.previewText } : {}),
             })),
             adfFacets: anchor.adfAnalysis.profile.facets,
             statusName: anchor.statusName,

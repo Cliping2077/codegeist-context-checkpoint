@@ -24,6 +24,20 @@ function utf8Bytes(str) {
   const out = [];
   for (let i = 0; i < str.length; i++) {
     let c = str.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+      const low = str.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        const cp = ((c - 0xd800) << 10) + (low - 0xdc00) + 0x10000;
+        out.push(
+          0xf0 | (cp >> 18),
+          0x80 | ((cp >> 12) & 0x3f),
+          0x80 | ((cp >> 6) & 0x3f),
+          0x80 | (cp & 0x3f)
+        );
+        i++;
+        continue;
+      }
+    }
     if (c < 0x80) out.push(c);
     else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
     else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
@@ -122,9 +136,45 @@ function computeMerkleRootBrowser(leafStrings) {
   return current[0];
 }
 
-function verifyProofBrowser(leafString, proof, expectedRoot) {
+function verifyProofBrowser(
+  leafString,
+  proof,
+  expectedRoot,
+  { leafIndex = null, totalLeaves = null } = {}
+) {
+  if (
+    typeof leafString !== 'string' ||
+    !Array.isArray(proof) ||
+    typeof expectedRoot !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(expectedRoot)
+  ) {
+    return false;
+  }
+  if (Number.isInteger(totalLeaves) && totalLeaves > 0) {
+    const expectedDepth = totalLeaves <= 1 ? 0 : Math.ceil(Math.log2(totalLeaves));
+    if (proof.length !== expectedDepth) {
+      return false;
+    }
+  }
+  let idx = Number.isInteger(leafIndex) && leafIndex >= 0 ? leafIndex : null;
   let hash = sha256HexBrowser(`leaf:v2|${leafString}`);
-  for (const step of proof || []) {
+  for (const step of proof) {
+    if (
+      !step ||
+      typeof step !== 'object' ||
+      (step.position !== 'left' && step.position !== 'right') ||
+      typeof step.hash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(step.hash)
+    ) {
+      return false;
+    }
+    if (idx !== null) {
+      const expectedPos = idx % 2 === 1 ? 'left' : 'right';
+      if (step.position !== expectedPos) {
+        return false;
+      }
+      idx = Math.floor(idx / 2);
+    }
     if (step.position === 'left') {
       hash = sha256HexBrowser(`node:v2|${step.hash}|${hash}`);
     } else {
@@ -134,24 +184,74 @@ function verifyProofBrowser(leafString, proof, expectedRoot) {
   return hash === expectedRoot;
 }
 
-const RECEIPT_RE = /<!--\s*context-checkpoint-receipt-v3:\s*(\{[\s\S]*?\})\s*-->/;
+export function computeClaimCommitmentBrowser({
+  issueKey,
+  slot,
+  status,
+  checkpointAt,
+  checkedAt,
+  baselineMerkleRoot,
+  liveMerkleRoot,
+  leaves,
+}) {
+  const claimTuple = JSON.stringify([
+    String(issueKey || '').trim().toUpperCase(),
+    String(slot || 'default').trim().toLowerCase(),
+    String(status || ''),
+    String(checkpointAt || ''),
+    String(checkedAt || ''),
+    String(baselineMerkleRoot || ''),
+    String(liveMerkleRoot || ''),
+  ]);
+  const claimLeaf = `claim:v3:${claimTuple}`;
+  return computeMerkleRootBrowser([...(Array.isArray(leaves) ? leaves : []), claimLeaf]);
+}
+
+const RECEIPT_GLOBAL_RE = /<!--\s*context-checkpoint-receipt-v3:\s*(\{[\s\S]*?\})\s*-->/g;
 
 export function verifyReceiptInBrowser(prReceiptMarkdown, { simulateTamper = false } = {}) {
-  if (typeof prReceiptMarkdown !== 'string') {
+  if (typeof prReceiptMarkdown !== 'string' || !prReceiptMarkdown.trim()) {
     return { ok: false, code: 'NO_RECEIPT', detail: 'Receipt Markdown unavailable.' };
   }
-  const m = prReceiptMarkdown.match(RECEIPT_RE);
-  if (!m) {
+  const matches = [...prReceiptMarkdown.matchAll(RECEIPT_GLOBAL_RE)];
+  if (matches.length === 0) {
     return { ok: false, code: 'MISSING_ENVELOPE', detail: 'No ccp-receipt-v3 envelope found.' };
+  }
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      code: 'MULTIPLE_RECEIPT_ENVELOPES',
+      detail: 'Multiple ccp-receipt-v3 envelopes detected (ambiguous receipt rejected).',
+    };
   }
   let env;
   try {
-    env = JSON.parse(m[1]);
+    env = JSON.parse(matches[0][1]);
   } catch {
     return { ok: false, code: 'MALFORMED_JSON', detail: 'Malformed receipt JSON.' };
   }
-  if (!Array.isArray(env.leaves) || env.leaves.length === 0) {
-    return { ok: false, code: 'MISSING_LEAVES', detail: 'No Merkle leaves in receipt.' };
+  if (!env || env.schema !== 'ccp-receipt-v3') {
+    return { ok: false, code: 'UNSUPPORTED_SCHEMA', detail: 'Unsupported receipt schema version.' };
+  }
+  if (
+    !Array.isArray(env.leaves) ||
+    env.leaves.length === 0 ||
+    !env.leaves.every((lf) => typeof lf === 'string' && lf.trim().length > 0) ||
+    !Array.isArray(env.proofs) ||
+    env.proofs.length !== env.leaves.length
+  ) {
+    return {
+      ok: false,
+      code: 'MISSING_LEAVES',
+      detail: 'Receipt is missing valid Merkle leaves or sibling inclusion proofs.',
+    };
+  }
+  if (new Set(env.leaves).size !== env.leaves.length) {
+    return {
+      ok: false,
+      code: 'DUPLICATE_MERKLE_LEAVES',
+      detail: 'Duplicate Merkle leaves detected (odd-leaf duplication malleability blocked).',
+    };
   }
 
   const leavesToVerify = [...env.leaves];
@@ -163,7 +263,11 @@ export function verifyReceiptInBrowser(prReceiptMarkdown, { simulateTamper = fal
   }
 
   const recomputedRoot = computeMerkleRootBrowser(leavesToVerify);
-  if (recomputedRoot !== env.liveMerkleRoot) {
+  if (
+    typeof env.liveMerkleRoot !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(env.liveMerkleRoot) ||
+    recomputedRoot !== env.liveMerkleRoot
+  ) {
     return {
       ok: false,
       code: 'TAMPERED_MERKLE_TREE',
@@ -177,7 +281,12 @@ export function verifyReceiptInBrowser(prReceiptMarkdown, { simulateTamper = fal
   }
 
   for (let i = 0; i < leavesToVerify.length; i++) {
-    if (!verifyProofBrowser(leavesToVerify[i], env.proofs?.[i] || [], env.liveMerkleRoot)) {
+    if (
+      !verifyProofBrowser(leavesToVerify[i], env.proofs[i], env.liveMerkleRoot, {
+        leafIndex: i,
+        totalLeaves: leavesToVerify.length,
+      })
+    ) {
       return {
         ok: false,
         code: 'INVALID_INCLUSION_PROOF',
@@ -187,6 +296,39 @@ export function verifyReceiptInBrowser(prReceiptMarkdown, { simulateTamper = fal
         detail: `Inclusion proof failed at leaf #${i} (CI gate exit 1).`,
       };
     }
+  }
+
+  const expectedReceiptId = `CCP-V3-${recomputedRoot.slice(0, 12).toUpperCase()}`;
+  if (env.receiptId !== expectedReceiptId) {
+    return {
+      ok: false,
+      code: 'TAMPERED_RECEIPT_ID',
+      declaredRoot: env.liveMerkleRoot,
+      recomputedRoot,
+      leafCount: leavesToVerify.length,
+      detail: `Receipt ID "${env.receiptId}" does not match Merkle root prefix "${expectedReceiptId}".`,
+    };
+  }
+
+  const expectedClaim = computeClaimCommitmentBrowser({
+    issueKey: env.issueKey,
+    slot: env.slot,
+    status: env.status,
+    checkpointAt: env.checkpointAt || null,
+    checkedAt: env.checkedAt || null,
+    baselineMerkleRoot: env.baselineMerkleRoot || null,
+    liveMerkleRoot: env.liveMerkleRoot || null,
+    leaves: leavesToVerify,
+  });
+  if (!env.claimCommitment || env.claimCommitment !== expectedClaim) {
+    return {
+      ok: false,
+      code: 'TAMPERED_CLAIM_BINDING',
+      declaredRoot: env.liveMerkleRoot,
+      recomputedRoot,
+      leafCount: leavesToVerify.length,
+      detail: 'Claim commitment mismatch: issueKey, slot, or timestamps were modified (CI gate exit 1).',
+    };
   }
 
   const gateFresh = env.status === 'UNCHANGED' && env.baselineMerkleRoot === env.liveMerkleRoot;

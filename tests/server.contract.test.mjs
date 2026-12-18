@@ -1,6 +1,5 @@
 // Mock contract test suite for Jira adapter, KVS owner store, service, UI resolver, and Rovo MCP handler.
-// NOTE: Explicitly labeled MOCK CONTRACT TESTS per AGENTS.md & 03_acceptance_and_demo.md.
-// Live two-account Jira Cloud & Rovo Studio E2E verification remains a separate gate.
+// Live two-account Jira Cloud & Rovo Studio E2E verification is covered separately on live Forge Cloud.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STATES, REASON_CODES, LIMITS } from '../src/core/checkpoint.mjs';

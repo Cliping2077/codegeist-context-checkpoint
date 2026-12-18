@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Context Checkpoint — Cryptographic Context Guard for Atlassian Forge, Rovo &amp; Coding Agents</title>
-  <meta name="description" content="Deterministic Jira &amp; Confluence AST drift guard, native Workflow Validator, Confluence Spec Lock Byline, 4-tool Rovo MCP server, and offline CI Merkle proof verifier — built 100% on Atlassian Forge." />
+  <meta name="description" content="Deterministic Jira &amp; Confluence AST drift guard, native Workflow Validator, Confluence Spec Lock Byline, Live Event Trigger, 5-tool Rovo MCP server, and offline CI Merkle proof verifier — built 100% on Atlassian Forge." />
   <style>
     :root {
       --bg: #ffffff;
@@ -330,12 +330,12 @@
           <div class="metric-lbl">100% Forge native &middot; Strict <code>asUser()</code> &middot; Zero stored prose</div>
         </div>
         <div class="metric">
-          <div class="metric-val">63 / 63</div>
-          <div class="metric-lbl">Automated unit, ACL, CSP, event-pulse &amp; red-team security tests</div>
+          <div class="metric-val">84 / 84</div>
+          <div class="metric-lbl">Automated unit, multiplayer ACL, AST, CSP &amp; red-team security tests</div>
         </div>
         <div class="metric">
           <div class="metric-val">36 / 36</div>
-          <div class="metric-lbl">100% precision &amp; recall &middot; 0 unsafe green verdicts</div>
+          <div class="metric-lbl">Synthetic benchmark match &middot; 12 / 12 fail-closed safety</div>
         </div>
       </div>
     </section>
@@ -346,7 +346,7 @@
         <p class="section-sub">High-contrast Atlassian Forge panels, floating Confluence Spec Lock popups, live workflow enforcement, and native Obsidian dark mode.</p>
         <div class="showcase-grid">
           <div class="shot-card">
-            <img src="assets/jira-cockpit-drift-v8.png" alt="Context Checkpoint v8.1 Jira Issue Cockpit showing 3-way drift and Copy Recovery Delta" />
+            <img src="assets/jira-cockpit-drift-v8.png" alt="Context Checkpoint Jira Issue Cockpit showing 3-way drift and Copy Recovery Delta" />
             <div class="shot-cap"><strong>Jira Issue Cockpit</strong> &middot; Pinpoints drifted Jira sections, reopened blockers, and Confluence updates with one-click <code>Copy Recovery Delta</code>.</div>
           </div>
           <div class="shot-card">
@@ -376,7 +376,7 @@
     <section class="band" id="modules">
       <div class="container">
         <h2>Engineered for Atlassian&rsquo;s System of Work.</h2>
-        <p class="section-sub">Seven native Forge modules sharing one canonical, owner-isolated SHA-256 state partition&mdash;with zero write scopes and zero LLM hallucination.</p>
+        <p class="section-sub">Eight native Forge module surfaces sharing a zero-plaintext team &amp; personal SHA-256 state architecture&mdash;with zero write scopes and zero LLM hallucination.</p>
         <div class="bento">
           <div class="card">
             <span class="tag">jira:issuePanel</span>
@@ -395,13 +395,13 @@
           </div>
           <div class="card">
             <span class="tag">rovo:mcp + rovo:skill + rovo:agent</span>
-            <h3>Context Sentinel &amp; Open-Source SKILL.md</h3>
-            <p>4 deterministic Atlassian MCP v2 tools paired with a native Forge Rovo Skill and assignable Context Sentinel agent&mdash;portable straight into Claude Code and Cursor.</p>
+            <h3>5-Tool MCP, Context Sentinel &amp; SKILL.md</h3>
+            <p>5 deterministic Atlassian MCP v2 tools (including 1-roundtrip Recovery Delta &amp; live PR receipt verification) paired with a native Forge Rovo Skill and assignable Context Sentinel agent.</p>
           </div>
           <div class="card">
-            <span class="tag">jira:projectPage</span>
-            <h3>Project Context Drift Radar</h3>
-            <p>Sweeps entire projects in parallel with native Atlassian dark mode, freshness donut gauges, JQL discovery, batch capture, and fail-closed permission redaction.</p>
+            <span class="tag">trigger + jira:projectPage</span>
+            <h3>Zero-Click Event Pulse &amp; Project Drift Radar</h3>
+            <p>Real-time Jira &amp; Confluence SHA-256 event pulses with tab-focus auto-sync, plus a project-wide radar with dark mode, freshness donut gauges, JQL active discovery, and batch team locking.</p>
           </div>
           <div class="card">
             <span class="tag">cli/verify-receipt.mjs</span>
@@ -421,7 +421,7 @@
             <tr>
               <th>Dimension</th>
               <th>LLM-Prompt Drift Checkers</th>
-              <th>Context Checkpoint v8.1</th>
+              <th>Context Checkpoint</th>
             </tr>
           </thead>
           <tbody>
@@ -457,12 +457,12 @@
         <pre><span class="c-muted"># 1. Connect Claude Code / Cursor to Atlassian MCP v2</span>
 <span class="c-blue">$ claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp</span>
 
-<span class="c-muted"># 2. Offline CI Merkle verification blocks drifted PRs (Exit 1)</span>
-<span class="c-blue">$ node cli/verify-receipt.mjs pr_drifted.md</span>
+<span class="c-muted"># 2. Issue-bound offline CI Merkle verification blocks drifted or replayed PRs (Exit 1)</span>
+<span class="c-blue">$ node cli/verify-receipt.mjs --file pr_drifted.md --issue CHK-2</span>
 <span class="c-red">[Context Checkpoint CI Gate FAILED] CONTEXT_NOT_FRESH: Receipt status is "REVIEW_REQUIRED"</span>
 
 <span class="c-muted"># 3. Passes cleanly once agent reconciles delta &amp; refreshes baseline (Exit 0)</span>
-<span class="c-blue">$ node cli/verify-receipt.mjs pr_fresh.md</span>
+<span class="c-blue">$ node cli/verify-receipt.mjs --file pr_fresh.md --issue CHK-2</span>
 <span class="c-green">[Context Checkpoint CI Gate PASSED] CHK-2 (slot=coding-agent) &middot; Receipt CCP-V3-BCF109A8A3D6 &middot; 3 Merkle leaves verified.</span></pre>
       </div>
     </section>

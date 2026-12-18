@@ -1,4 +1,4 @@
-// Cryptographic SHA-256 Merkle Tree Verification Receipt (v3.0 Machine-Verifiable Envelope)
+// Cryptographic SHA-256 Merkle Tree Verification Receipt (Machine-Verifiable Envelope)
 // & Agent Handoff Contract generator.
 // Zero sensitive plaintext stored or emitted — safe for public/private Git PRs & CI pipelines.
 import { createHash } from 'node:crypto';
@@ -52,9 +52,45 @@ export function computeMerkleProof(tree, leafIndex) {
   return proof;
 }
 
-export function verifyMerkleProof(leafString, proof, expectedRoot) {
+export function verifyMerkleProof(
+  leafString,
+  proof,
+  expectedRoot,
+  { leafIndex = null, totalLeaves = null } = {}
+) {
+  if (
+    typeof leafString !== 'string' ||
+    !Array.isArray(proof) ||
+    typeof expectedRoot !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(expectedRoot)
+  ) {
+    return false;
+  }
+  if (Number.isInteger(totalLeaves) && totalLeaves > 0) {
+    const expectedDepth = totalLeaves <= 1 ? 0 : Math.ceil(Math.log2(totalLeaves));
+    if (proof.length !== expectedDepth) {
+      return false;
+    }
+  }
+  let idx = Number.isInteger(leafIndex) && leafIndex >= 0 ? leafIndex : null;
   let hash = sha256Hex(`leaf:v2|${leafString}`);
-  for (const step of proof || []) {
+  for (const step of proof) {
+    if (
+      !step ||
+      typeof step !== 'object' ||
+      (step.position !== 'left' && step.position !== 'right') ||
+      typeof step.hash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(step.hash)
+    ) {
+      return false;
+    }
+    if (idx !== null) {
+      const expectedPos = idx % 2 === 1 ? 'left' : 'right';
+      if (step.position !== expectedPos) {
+        return false;
+      }
+      idx = Math.floor(idx / 2);
+    }
     if (step.position === 'left') {
       hash = sha256Hex(`node:v2|${step.hash}|${hash}`);
     } else {
@@ -62,6 +98,29 @@ export function verifyMerkleProof(leafString, proof, expectedRoot) {
     }
   }
   return hash === expectedRoot;
+}
+
+export function computeReceiptClaimCommitment({
+  issueKey,
+  slot,
+  status,
+  checkpointAt,
+  checkedAt,
+  baselineMerkleRoot,
+  liveMerkleRoot,
+  leaves,
+}) {
+  const claimTuple = JSON.stringify([
+    String(issueKey || '').trim().toUpperCase(),
+    String(slot || 'default').trim().toLowerCase(),
+    String(status || ''),
+    String(checkpointAt || ''),
+    String(checkedAt || ''),
+    String(baselineMerkleRoot || ''),
+    String(liveMerkleRoot || ''),
+  ]);
+  const claimLeaf = `claim:v3:${claimTuple}`;
+  return computeMerkleTree([...(Array.isArray(leaves) ? leaves : []), claimLeaf]).root;
 }
 
 export function buildSnapshotMerkleData(snapshot) {
@@ -162,6 +221,7 @@ export function buildPrVerificationReceipt({
       ? 'UNTRACKED (`NO_CHECKPOINT`)'
       : 'UNVERIFIED (`CANNOT_VERIFY`)';
 
+  const leaves = currentMerkle?.leaves || [];
   const envelope = {
     schema: 'ccp-receipt-v3',
     issueKey: safeKey,
@@ -172,7 +232,17 @@ export function buildPrVerificationReceipt({
     checkedAt: report?.checkedAt || null,
     baselineMerkleRoot: baselineMerkle?.merkleRoot || null,
     liveMerkleRoot: currentMerkle?.merkleRoot || null,
-    leaves: currentMerkle?.leaves || [],
+    claimCommitment: computeReceiptClaimCommitment({
+      issueKey: safeKey,
+      slot,
+      status,
+      checkpointAt: report?.checkpointAt || null,
+      checkedAt: report?.checkedAt || null,
+      baselineMerkleRoot: baselineMerkle?.merkleRoot || null,
+      liveMerkleRoot: currentMerkle?.merkleRoot || null,
+      leaves,
+    }),
+    leaves,
     proofs: currentMerkle?.proofs || [],
   };
 
@@ -205,18 +275,19 @@ export function buildPrVerificationReceipt({
     lines.push(``, `> **Verification Reasons**: \`${report.reasonCodes.join(', ')}\``);
   }
 
+  const safeEnvelopeJson = JSON.stringify(envelope).replace(/--/g, '\\u002d\\u002d');
   lines.push(
     ``,
     `_Verify offline in Git hooks or CI: \`node cli/verify-receipt.mjs <pr-description.md>\`_`,
-    `<!-- context-checkpoint-receipt-v3: ${JSON.stringify(envelope)} -->`
+    `<!-- context-checkpoint-receipt-v3: ${safeEnvelopeJson} -->`
   );
 
   return lines.join('\n');
 }
 
-// v6.0 Incremental Re-Alignment Contract: when context drifts mid-implementation, gives
-// Claude Code / Cursor / Codex a surgical delta brief so the agent updates ONLY affected
-// requirements instead of restarting from scratch — while keeping zero stored prose in KVS.
+// Incremental Re-Alignment Contract: when context drifts mid-implementation, gives
+// Claude Code / Cursor / Codex a surgical delta brief with live section excerpts so the agent
+// updates ONLY affected requirements instead of restarting from scratch — while keeping zero stored prose in KVS.
 export function buildAgentRecoveryDeltaBrief({
   issueKey,
   slot = 'default',
@@ -238,13 +309,32 @@ export function buildAgentRecoveryDeltaBrief({
       deltaLines.push(`- **Jira ADF Structure**: ${sd.removedCount} section(s) removed from \`${safeKey}\`.`);
     } else if (sd.changeType === 'section_added') {
       deltaLines.push(`- **Jira ADF Section Added**: \`${sd.liveHeading}\` on \`${safeKey}\`.`);
+      if (sd.livePreview) {
+        deltaLines.push(`  > Live section excerpt: "${String(sd.livePreview).slice(0, 320)}"`);
+      }
     } else if (sd.liveHeading) {
       deltaLines.push(`- **Jira ADF Section Modified**: \`${sd.liveHeading}\` on \`${safeKey}\`.`);
+      if (sd.livePreview) {
+        deltaLines.push(`  > Live section excerpt: "${String(sd.livePreview).slice(0, 320)}"`);
+      }
     }
   }
 
   for (const fc of report.structuralDiff?.facetChanges || []) {
     deltaLines.push(`- **Jira Requirement Facet**: ${fc.label}.`);
+  }
+
+  for (const [pageId, cDiff] of Object.entries(report.confluenceDiffs || {})) {
+    for (const sd of cDiff?.sectionDiffs || []) {
+      if (sd.changeType === 'sections_removed') {
+        deltaLines.push(`- **Confluence Spec #${pageId} Structure**: ${sd.removedCount} section(s) removed.`);
+      } else if (sd.liveHeading) {
+        deltaLines.push(`- **Confluence Spec #${pageId} Section (${sd.changeType})**: \`${sd.liveHeading}\`.`);
+        if (sd.livePreview) {
+          deltaLines.push(`  > Live spec excerpt: "${String(sd.livePreview).slice(0, 320)}"`);
+        }
+      }
+    }
   }
 
   for (const chg of report.changes || []) {

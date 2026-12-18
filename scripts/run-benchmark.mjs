@@ -1,7 +1,7 @@
-// Evaluates Context Checkpoint v2.0 against two simplified synthetic baselines across 36 frozen scenarios:
+// Evaluates Context Checkpoint against two simplified synthetic baselines across 36 frozen scenarios:
 // 1. Static Handoff Baseline (no re-check after handoff -> never alerts)
 // 2. Anchor `updated`-timestamp Heuristic Baseline (alerts iff anchor.updated changed and anchor is readable)
-// 3. Context Checkpoint v2.0 Full Cross-Product Service Stack (Jira + Structural ADF + Confluence Specs)
+// 3. Context Checkpoint Full Cross-Product Service Stack (Jira + Structural ADF + Confluence Specs)
 import { SYNTHETIC_36_SCENARIOS } from '../fixtures/synthetic_24_scenarios.mjs';
 import { createCheckpointStore } from '../src/server/checkpointStore.mjs';
 import { createConfluenceAdapter } from '../src/server/confluenceAdapter.mjs';

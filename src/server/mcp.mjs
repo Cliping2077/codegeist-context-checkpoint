@@ -9,7 +9,11 @@
 // - Principal (`accountId`, `installScope`) extracted strictly from platform `context` (2nd arg), NEVER `payload`.
 // - Zero raw confidential descriptions or snapshot bodies returned.
 import { createCheckpointService, isValidIssueKeyOrId } from './service.mjs';
-import { isValidProjectKey, canonicalizeInstallScope } from './checkpointStore.mjs';
+import {
+  isValidProjectKey,
+  canonicalizeInstallScope,
+  isTeamSharedSlot,
+} from './checkpointStore.mjs';
 import { STATES, REASON_CODES, RECOMMENDATIONS } from '../core/checkpoint.mjs';
 import { verifyReceiptMarkdown } from '../../cli/verify-receipt.mjs';
 
@@ -25,14 +29,59 @@ export function extractTrustedMcpPrincipal(payload, context) {
     (typeof context?.installContext === 'string' && context.installContext.trim()) ||
     '';
   const installScope = canonicalizeInstallScope(rawScope);
+  const siteUrl =
+    typeof context?.siteUrl === 'string' && context.siteUrl.trim()
+      ? context.siteUrl.trim()
+      : null;
 
   if (!accountId || !installScope) {
     return { ok: false };
   }
   return {
     ok: true,
-    principal: { accountId, installScope },
+    principal: { accountId, installScope, ...(siteUrl ? { siteUrl } : {}) },
   };
+}
+
+function isValidForwardBlockerLeafProgression(
+  receiptLeaves = [],
+  liveLeaves = [],
+  resolvedBlockerIds = []
+) {
+  if (
+    !Array.isArray(receiptLeaves) ||
+    !Array.isArray(liveLeaves) ||
+    receiptLeaves.length === 0 ||
+    receiptLeaves.length !== liveLeaves.length ||
+    !Array.isArray(resolvedBlockerIds) ||
+    resolvedBlockerIds.length === 0
+  ) {
+    return false;
+  }
+  const resolvedSet = new Set(resolvedBlockerIds.map((id) => String(id)));
+  for (let i = 0; i < liveLeaves.length; i++) {
+    const recLeaf = receiptLeaves[i];
+    const curLeaf = liveLeaves[i];
+    if (recLeaf === curLeaf) continue;
+    if (typeof recLeaf !== 'string' || typeof curLeaf !== 'string') return false;
+    const recParts = recLeaf.split(':');
+    const curParts = curLeaf.split(':');
+    if (
+      recParts.length !== 5 ||
+      curParts.length !== 5 ||
+      recParts[0] !== 'jira-dep' ||
+      curParts[0] !== 'jira-dep' ||
+      recParts[1] !== curParts[1] ||
+      !resolvedSet.has(recParts[1]) ||
+      recParts[2] !== curParts[2] ||
+      recParts[3] !== curParts[3] ||
+      !/^[a-f0-9]{64}$/.test(recParts[4]) ||
+      !/^[a-f0-9]{64}$/.test(curParts[4])
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function untrustedMcpResponse(readOnly = true) {
@@ -150,12 +199,16 @@ function formatCompactMcpReport(report, fallbackIssueKey) {
         }
       : {}),
     ...(compactConfDiffs ? { confluenceDiffs: compactConfDiffs } : {}),
-    ...(report.liveEventPulse?.postBaselineEventsCount > 0
+    ...(report.status === STATES.CHANGED && report.liveEventPulse?.postBaselineEventsCount > 0
       ? { liveEventPulse: report.liveEventPulse }
       : {}),
     ...(report.status === STATES.CHANGED && report.artifacts?.recoveryDeltaBrief
       ? { recoveryDeltaBrief: report.artifacts.recoveryDeltaBrief }
       : {}),
+    ...(report.status === STATES.CHANGED && report.driftedLiveContext
+      ? { driftedLiveContext: report.driftedLiveContext }
+      : {}),
+    ...(report.scopeMode ? { scopeMode: report.scopeMode } : {}),
     nextRecommendedAction: buildNextRecommendedAction(report, cleanKey, cleanSlot),
     reasonCodes: report.reasonCodes,
     recommendation: report.recommendation,
@@ -178,19 +231,43 @@ export function createMcpSuite(service = createCheckpointService()) {
           changes: [],
           reasonCodes: [REASON_CODES.INCOMPLETE_CONTEXT],
           recommendation:
-            'Provide a valid Jira issue key (for example, PROJ-123) to verify your personal context checkpoint.',
+            'Provide a valid Jira issue key (for example, PROJ-123) to verify a context checkpoint.',
         };
       }
 
-      const slot = payload?.slot || 'default';
-      const report = await service.checkContext({
+      const hasExplicitSlot = typeof payload?.slot === 'string' && payload.slot.trim().length > 0;
+      const slot = hasExplicitSlot ? payload.slot.trim() : 'coding-agent';
+      let report = await service.checkContext({
         principal: trusted.principal,
         issueIdOrKey: rawIssueKey,
         slot,
         includeLivePreviews: false,
         actorSource: 'MCP',
-        recordAudit: true,
+        recordAudit: false,
       });
+      if (!hasExplicitSlot && report.status === STATES.NONE) {
+        const shouldCheckPersonal =
+          !report.scope?.anchorId ||
+          typeof service.hasSlotRecord !== 'function' ||
+          (await service.hasSlotRecord({
+            principal: trusted.principal,
+            anchorId: report.scope.anchorId,
+            slot: 'default',
+          }));
+        if (shouldCheckPersonal) {
+          const personalFallback = await service.checkContext({
+            principal: trusted.principal,
+            issueIdOrKey: rawIssueKey,
+            slot: 'default',
+            includeLivePreviews: false,
+            actorSource: 'MCP',
+            recordAudit: false,
+          });
+          if (personalFallback.status !== STATES.NONE) {
+            report = personalFallback;
+          }
+        }
+      }
 
       return formatCompactMcpReport(report, rawIssueKey);
     },
@@ -206,11 +283,14 @@ export function createMcpSuite(service = createCheckpointService()) {
           ok: false,
           errorCode: REASON_CODES.INCOMPLETE_CONTEXT,
           recommendation:
-            'Provide a valid Jira issue key (for example, PROJ-123) to capture a personal context checkpoint.',
+            'Provide a valid Jira issue key (for example, PROJ-123) to capture a context checkpoint.',
         };
       }
 
-      const slot = payload?.slot || 'default';
+      const slot =
+        typeof payload?.slot === 'string' && payload.slot.trim().length > 0
+          ? payload.slot.trim()
+          : 'coding-agent';
       const confirmReplace = payload?.confirmReplace === true;
       const res = await service.captureCheckpoint({
         principal: trusted.principal,
@@ -299,15 +379,39 @@ export function createMcpSuite(service = createCheckpointService()) {
         };
       }
 
-      const slot = payload?.slot || 'default';
-      const report = await service.checkContext({
+      const hasExplicitSlot = typeof payload?.slot === 'string' && payload.slot.trim().length > 0;
+      const slot = hasExplicitSlot ? payload.slot.trim() : 'coding-agent';
+      let report = await service.checkContext({
         principal: trusted.principal,
         issueIdOrKey: rawIssueKey,
         slot,
         includeLivePreviews: false,
         actorSource: 'MCP',
-        recordAudit: true,
+        recordAudit: false,
       });
+      if (!hasExplicitSlot && report.status === STATES.NONE) {
+        const shouldCheckPersonal =
+          !report.scope?.anchorId ||
+          typeof service.hasSlotRecord !== 'function' ||
+          (await service.hasSlotRecord({
+            principal: trusted.principal,
+            anchorId: report.scope.anchorId,
+            slot: 'default',
+          }));
+        if (shouldCheckPersonal) {
+          const personalFallback = await service.checkContext({
+            principal: trusted.principal,
+            issueIdOrKey: rawIssueKey,
+            slot: 'default',
+            includeLivePreviews: false,
+            actorSource: 'MCP',
+            recordAudit: false,
+          });
+          if (personalFallback.status !== STATES.NONE) {
+            report = personalFallback;
+          }
+        }
+      }
 
       return {
         deterministic: true,
@@ -346,10 +450,9 @@ export function createMcpSuite(service = createCheckpointService()) {
       const receiptMarkdown =
         typeof payload?.receiptMarkdown === 'string' ? payload.receiptMarkdown : '';
       const slot = typeof payload?.slot === 'string' && payload.slot.trim() ? payload.slot.trim() : null;
+      const rawMaxAge = payload?.maxAgeMinutes;
       const maxAgeMinutes =
-        Number.isFinite(Number(payload?.maxAgeMinutes)) && Number(payload.maxAgeMinutes) > 0
-          ? Number(payload.maxAgeMinutes)
-          : 240;
+        rawMaxAge === undefined || rawMaxAge === null ? 240 : Number(rawMaxAge);
 
       const cryptoCheck = verifyReceiptMarkdown(receiptMarkdown, {
         maxAgeMinutes,
@@ -376,8 +479,26 @@ export function createMcpSuite(service = createCheckpointService()) {
         slot: targetSlot,
         includeLivePreviews: false,
         actorSource: 'MCP',
-        recordAudit: true,
+        recordAudit: false,
       });
+
+      if (liveReport.status === STATES.NONE) {
+        const personalSlot = !isTeamSharedSlot(targetSlot);
+        return {
+          deterministic: true,
+          readOnly: true,
+          verified: false,
+          verdict: 'NO_REGISTERED_BASELINE',
+          code: personalSlot ? 'PERSONAL_SLOT_OR_NO_CHECKPOINT' : 'NO_CHECKPOINT_IN_FORGE_KVS',
+          issueKey: liveReport.scope?.anchorKey || rawIssueKey.toUpperCase(),
+          slot: targetSlot,
+          scopeMode: personalSlot ? 'personal' : 'team',
+          receiptId: cryptoCheck.receiptId,
+          recommendation: personalSlot
+            ? `No baseline exists under your account for personal slot "${targetSlot}". Personal slots ("default", "personal-*") are owner-isolated; capture a team-shared slot such as "coding-agent" or "pre-pr" for cross-teammate PR verification.`
+            : 'No registered baseline exists in Forge KVS for this issue and slot. Self-minted receipts without an approved capture are rejected.',
+        };
+      }
 
       if (liveReport.status === STATES.UNKNOWN) {
         return {
@@ -393,9 +514,27 @@ export function createMcpSuite(service = createCheckpointService()) {
         };
       }
 
-      const liveRootMatches =
+      // Colleague PR reviewers verify a teammate's receipt under their own `api.asUser()` permissions:
+      // requires `liveReport.status === UNCHANGED`, matching leaf count (blocking odd-leaf malleability),
+      // AND either exact live root match OR verified forward inbound blocker completion(s) (`In Progress -> Done`).
+      const leafCountMatches = liveReport.merkle?.leafCount === cryptoCheck.leafCount;
+      const matchesCurrentUnchanged =
+        leafCountMatches &&
         liveReport.status === STATES.SAME &&
+        liveReport.merkle?.baselineRoot === cryptoCheck.merkleRoot &&
         liveReport.merkle?.currentRoot === cryptoCheck.merkleRoot;
+      const matchesForwardBlockerResolution =
+        leafCountMatches &&
+        liveReport.status === STATES.SAME &&
+        Array.isArray(liveReport.resolvedBlockerIds) &&
+        liveReport.resolvedBlockerIds.length > 0 &&
+        (liveReport.merkle?.capturedBaselineRoot === cryptoCheck.merkleRoot ||
+          isValidForwardBlockerLeafProgression(
+            cryptoCheck.leaves,
+            liveReport.merkle?.liveLeaves,
+            liveReport.resolvedBlockerIds
+          ));
+      const liveRootMatches = matchesCurrentUnchanged || matchesForwardBlockerResolution;
 
       if (!liveRootMatches) {
         return {
@@ -421,6 +560,35 @@ export function createMcpSuite(service = createCheckpointService()) {
             : {}),
           recommendation: liveReport.recommendation,
         };
+      }
+
+      // Anti-Side-Slot-Bypass Guard: prevent a rogue agent from minting a receipt on an alternate
+      // side slot (e.g. "alt-slot") while an active team lock (e.g. "coding-agent") on the same
+      // work item is currently drifted (REVIEW_REQUIRED) or failing closed (CANNOT_VERIFY).
+      if (
+        liveReport.scope?.anchorId &&
+        typeof service.verifyNoBlockingTeamLocks === 'function'
+      ) {
+        const teamGate = await service.verifyNoBlockingTeamLocks({
+          principal: trusted.principal,
+          anchorId: liveReport.scope.anchorId,
+          excludeSlot: targetSlot,
+        });
+        if (!teamGate.ok && teamGate.blockingSlot) {
+          return {
+            deterministic: true,
+            readOnly: true,
+            verified: false,
+            verdict: 'ACTIVE_TEAM_LOCK_DRIFTED',
+            code: 'OTHER_TEAM_SLOT_BLOCKING_ISSUE',
+            issueKey: liveReport.scope?.anchorKey || rawIssueKey.toUpperCase(),
+            slot: targetSlot,
+            blockingSlot: teamGate.blockingSlot,
+            blockingStatus: teamGate.blockingStatus,
+            receiptId: cryptoCheck.receiptId,
+            recommendation: `Receipt for slot "${targetSlot}" is fresh, but active team lock "${teamGate.blockingSlot}" on this work item is in ${teamGate.blockingStatus} and blocks transition. Review and explicitly align "${teamGate.blockingSlot}" first.`,
+          };
+        }
       }
 
       return {

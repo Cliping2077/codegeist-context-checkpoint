@@ -1,4 +1,4 @@
-// v7.0 Human-First Linear-Style Project Context Drift Radar (Strict 4/8px Grid · Zero Inline Styles)
+// Human-First Linear-Style Project Context Drift Radar (Strict 4/8px Grid · Zero Inline Styles)
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { invoke, view, router } from '@forge/bridge';
 
@@ -10,6 +10,66 @@ const STATUS_META = {
 };
 
 const VALID_JIRA_KEY = /^[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}$/i;
+
+function formatRelativeUtc(iso) {
+  if (!iso || typeof iso !== 'string') return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const utcShort = new Date(ms).toISOString().slice(11, 16) + ' UTC';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 45) return `just now (${utcShort})`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago (${utcShort})`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago (${utcShort})`;
+  return `${new Date(ms).toISOString().slice(0, 10)} ${utcShort}`;
+}
+
+function isTeamSlotName(slot) {
+  const s = String(slot || 'default').toLowerCase();
+  return s !== 'default' && !s.startsWith('personal');
+}
+
+function describeCannotVerifyItem(reasonCodes = []) {
+  const codes = Array.isArray(reasonCodes) ? reasonCodes : [];
+  if (codes.includes('EXPIRED_BASELINE')) {
+    return {
+      badge: 'Expired',
+      summary: 'Baseline exceeded 30-day TTL · re-capture checkpoint to verify',
+    };
+  }
+  if (
+    codes.includes('FIELD_SIZE_EXCEEDED') ||
+    codes.includes('DEPENDENCY_LIMIT_EXCEEDED') ||
+    codes.includes('SUBTASK_LIMIT_EXCEEDED') ||
+    codes.includes('CONFLUENCE_LIMIT_EXCEEDED')
+  ) {
+    return {
+      badge: 'Over limit',
+      summary: 'Work-item or linked-graph size exceeded deterministic bounds · failed closed',
+    };
+  }
+  if (codes.includes('TRANSIENT_API_ERROR')) {
+    return {
+      badge: 'API retry',
+      summary: 'Temporary Jira or Confluence API timeout/rate-limit · refresh to retry',
+    };
+  }
+  if (codes.includes('CONCURRENT_MODIFICATION')) {
+    return {
+      badge: 'Concurrent edit',
+      summary: 'Work item mutated mid-verification · refresh to re-verify cleanly',
+    };
+  }
+  if (codes.includes('INVALID_BASELINE')) {
+    return {
+      badge: 'Invalid baseline',
+      summary: 'Stored baseline integrity check failed · replace checkpoint',
+    };
+  }
+  return {
+    badge: 'Restricted',
+    summary: 'Permission check failed closed · linked context unavailable under your permissions',
+  };
+}
 
 async function copyTextSafe(text) {
   if (!text) return false;
@@ -38,22 +98,29 @@ async function copyTextSafe(text) {
   return false;
 }
 
-function FreshnessDonut({ percent = 0, hasDrift = false, hasUnknown = false }) {
-  const safePct = Math.max(0, Math.min(100, Number(percent) || 0));
+function FreshnessDonut({ percent = null, hasDrift = false, hasUnknown = false }) {
+  const isEmpty = percent === null || percent === undefined;
+  const safePct = isEmpty ? 0 : Math.max(0, Math.min(100, Number(percent) || 0));
   const r = 20;
   const circ = 2 * Math.PI * r;
-  const dash = (safePct / 100) * circ;
-  const arcClass =
-    safePct === 100
-      ? 'cp-ring-arc-same'
-      : hasUnknown && !hasDrift && safePct === 0
-      ? 'cp-ring-arc-unknown'
-      : hasDrift
-      ? 'cp-ring-arc-changed'
-      : 'cp-ring-arc-same';
+  const dash = isEmpty ? 0 : (safePct / 100) * circ;
+  const arcClass = isEmpty
+    ? 'cp-ring-arc-none'
+    : safePct === 100
+    ? 'cp-ring-arc-same'
+    : hasUnknown && !hasDrift && safePct === 0
+    ? 'cp-ring-arc-unknown'
+    : hasDrift
+    ? 'cp-ring-arc-changed'
+    : 'cp-ring-arc-same';
 
   return (
-    <svg className="cp-ring-svg" viewBox="0 0 56 56" role="img" aria-label={`Freshness ${safePct}%`}>
+    <svg
+      className="cp-ring-svg"
+      viewBox="0 0 56 56"
+      role="img"
+      aria-label={isEmpty ? 'No tracked baselines yet' : `Freshness ${safePct}%`}
+    >
       <circle cx="28" cy="28" r={r} className="cp-ring-track" />
       <circle
         cx="28"
@@ -64,7 +131,7 @@ function FreshnessDonut({ percent = 0, hasDrift = false, hasUnknown = false }) {
         transform="rotate(-90 28 28)"
       />
       <text x="28" y="28" className="cp-ring-label">
-        {safePct}%
+        {isEmpty ? '—' : `${safePct}%`}
       </text>
     </svg>
   );
@@ -79,11 +146,19 @@ export default function ProjectApp({
   const [filter, setFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [quickKey, setQuickKey] = useState('');
+  const [pendingReplaceKey, setPendingReplaceKey] = useState(null);
   const [errorMsg, setErrorMsg] = useState(null);
   const [copiedMsg, setCopiedMsg] = useState(null);
   const [showMarkdown, setShowMarkdown] = useState(false);
   const inFlight = useRef(false);
   const lastSyncRef = useRef(0);
+  const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (bridge.view?.theme?.enable) {
@@ -141,9 +216,7 @@ export default function ProjectApp({
     };
   }, [bridge, initialData]);
 
-  const handleQuickCapture = async (e) => {
-    e.preventDefault();
-    const cleaned = quickKey.trim().toUpperCase();
+  const executeQuickLock = async (cleaned, confirmReplace = false) => {
     if (!VALID_JIRA_KEY.test(cleaned) || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
@@ -151,14 +224,30 @@ export default function ProjectApp({
     try {
       const res = await bridge.invoke('captureIssueFromRadar', {
         issueKey: cleaned,
-        slot: 'default',
+        slot: 'coding-agent',
+        confirmReplace,
       });
       if (res?.ok) {
         setQuickKey('');
+        setPendingReplaceKey(null);
+        if (res.summary) {
+          setData(res);
+          inFlight.current = false;
+          setBusy(false);
+        } else {
+          inFlight.current = false;
+          await runSweep();
+        }
+      } else if (res?.errorCode === 'CONFIRM_REPLACE_REQUIRED' && !confirmReplace) {
+        setPendingReplaceKey(cleaned);
         inFlight.current = false;
-        await runSweep();
+        setBusy(false);
       } else {
-        setErrorMsg(`Could not lock ${cleaned} (${res?.errorCode || 'unavailable'}).`);
+        setPendingReplaceKey(null);
+        setErrorMsg(
+          res?.message ||
+            `Could not lock ${cleaned} under your current Jira/Confluence permissions.`
+        );
         inFlight.current = false;
         setBusy(false);
       }
@@ -167,6 +256,12 @@ export default function ProjectApp({
       inFlight.current = false;
       setBusy(false);
     }
+  };
+
+  const handleQuickCapture = async (e) => {
+    e.preventDefault();
+    const cleaned = quickKey.trim().toUpperCase();
+    await executeQuickLock(cleaned, false);
   };
 
   const handleBatchCaptureAll = async () => {
@@ -178,13 +273,23 @@ export default function ProjectApp({
     try {
       const res = await bridge.invoke('batchCaptureUntracked', {
         issueKeys: keys,
-        slot: 'default',
+        slot: 'coding-agent',
       });
       if (res?.ok) {
-        setCopiedMsg(`Locked ${res.capturedCount} active issues in this project.`);
-        setTimeout(() => setCopiedMsg(null), 3000);
-        inFlight.current = false;
-        await runSweep();
+        const lockedCount = res.batchCapturedCount ?? res.capturedCount ?? 0;
+        setCopiedMsg(
+          `Locked ${lockedCount} active issue${lockedCount === 1 ? '' : 's'} in team slot "coding-agent".`
+        );
+        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = setTimeout(() => setCopiedMsg(null), 3000);
+        if (res.summary) {
+          setData(res);
+          inFlight.current = false;
+          setBusy(false);
+        } else {
+          inFlight.current = false;
+          await runSweep();
+        }
       } else {
         setErrorMsg('Batch lock failed under your current permissions.');
         inFlight.current = false;
@@ -200,7 +305,9 @@ export default function ProjectApp({
   const handleOpenIssue = (key) => {
     if (!key || !VALID_JIRA_KEY.test(key)) return;
     if (bridge.router?.open) {
-      bridge.router.open(`/browse/${encodeURIComponent(key)}`).catch(() => {});
+      bridge.router
+        .open({ target: 'issue', issueKey: key })
+        .catch(() => bridge.router.open(`/browse/${encodeURIComponent(key)}`).catch(() => {}));
     }
   };
 
@@ -209,7 +316,8 @@ export default function ProjectApp({
     const ok = await copyTextSafe(data.markdownReport);
     if (ok) {
       setCopiedMsg('Copied sprint readiness report to clipboard.');
-      setTimeout(() => setCopiedMsg(null), 2500);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => setCopiedMsg(null), 2500);
     } else {
       setShowMarkdown(true);
     }
@@ -217,6 +325,19 @@ export default function ProjectApp({
 
   const summary = data?.summary;
   const allItems = data?.items || [];
+  const hasNonPermUnknown = allItems.some(
+    (it) =>
+      it.status === 'CANNOT_VERIFY' &&
+      Array.isArray(it.reasonCodes) &&
+      it.reasonCodes.some(
+        (c) =>
+          c !== 'ANCHOR_UNAVAILABLE' &&
+          c !== 'SOURCE_UNAVAILABLE' &&
+          c !== 'CONFLUENCE_SOURCE_UNAVAILABLE' &&
+          c !== 'UNTRUSTED_CONTEXT'
+      )
+  );
+  const unknownCategoryLabel = hasNonPermUnknown ? 'Cannot verify' : 'Restricted';
   const untrackedItems = data?.untrackedItems || [];
   const queryNorm = searchQuery.trim().toLowerCase();
   const filteredItems = allItems.filter((it) => {
@@ -240,6 +361,9 @@ export default function ProjectApp({
         <div className="cp-v7-brand">
           <h1 className="cp-v7-h1-lg">Context Drift Radar</h1>
           {summary?.projectKey && <span className="cp-key-pill">Project: {summary.projectKey}</span>}
+          {summary?.sweptAt && (
+            <span className="cp-v7-meta-line">Swept {formatRelativeUtc(summary.sweptAt)}</span>
+          )}
         </div>
         <div className="cp-actions">
           <button
@@ -277,6 +401,32 @@ export default function ProjectApp({
         </div>
       )}
 
+      {pendingReplaceKey && (
+        <div className="cp-confirm-box" role="region" aria-label="Confirm baseline replacement">
+          <p className="cp-confirm-text">
+            {pendingReplaceKey} already has an active team baseline in &ldquo;coding-agent&rdquo;. Replace it with the current Jira and Confluence state?
+          </p>
+          <div className="cp-actions">
+            <button
+              type="button"
+              className="cp-btn cp-btn-primary"
+              disabled={busy}
+              onClick={() => executeQuickLock(pendingReplaceKey, true)}
+            >
+              Confirm replace
+            </button>
+            <button
+              type="button"
+              className="cp-btn"
+              disabled={busy}
+              onClick={() => setPendingReplaceKey(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {copiedMsg && (
         <div className="cp-banner cp-banner-same" role="status">
           <p className="cp-banner-text">{copiedMsg}</p>
@@ -310,7 +460,7 @@ export default function ProjectApp({
             <div className="cp-v7-stat">
               <span className="cp-v7-stat-num">{summary.cannotVerifyCount}</span>
               <span className="cp-v7-stat-lbl">
-                <span className="cp-dot cp-dot-unknown" /> Restricted
+                <span className="cp-dot cp-dot-unknown" /> {unknownCategoryLabel}
               </span>
             </div>
           </div>
@@ -323,7 +473,7 @@ export default function ProjectApp({
             {[
               ['ALL', `All (${allItems.length})`],
               ['REVIEW_REQUIRED', `Needs review (${summary?.reviewRequiredCount ?? 0})`],
-              ['CANNOT_VERIFY', `Restricted (${summary?.cannotVerifyCount ?? 0})`],
+              ['CANNOT_VERIFY', `${unknownCategoryLabel} (${summary?.cannotVerifyCount ?? 0})`],
               ['UNCHANGED', `Up to date (${summary?.unchangedCount ?? 0})`],
             ].map(([key, label]) => (
               <button
@@ -386,9 +536,13 @@ export default function ProjectApp({
           <div className="cp-v7-list">
             {filteredItems.map((item, idx) => {
               const st = STATUS_META[item.status] || STATUS_META.CANNOT_VERIFY;
+              const unknownMeta =
+                item.status === 'CANNOT_VERIFY'
+                  ? describeCannotVerifyItem(item.reasonCodes)
+                  : null;
               const changeSummary =
                 item.status === 'CANNOT_VERIFY'
-                  ? 'Permission check failed closed · linked context unavailable under your permissions'
+                  ? unknownMeta.summary
                   : item.changes?.length > 0
                   ? item.changes
                       .map((c) =>
@@ -417,18 +571,21 @@ export default function ProjectApp({
                           <span>Restricted issue</span>
                         )}
                         <span>{item.summary}</span>
-                        <span className="cp-key-pill">{item.slot}</span>
+                        <span className="cp-key-pill">
+                          {isTeamSlotName(item.slot) ? `Team · ${item.slot}` : `Personal · ${item.slot}`}
+                        </span>
                       </div>
                       <div className="cp-v7-item-sub">
                         {changeSummary}
                         {item.structuralSectionChanges?.length > 0
                           ? ` · Section: ${item.structuralSectionChanges.join(', ')}`
                           : ''}
+                        {item.capturedAt ? ` · Locked ${formatRelativeUtc(item.capturedAt)}` : ''}
                       </div>
                     </div>
                   </div>
                   <div className="cp-v7-item-right">
-                    <span className={st.cls}>{st.label}</span>
+                    <span className={st.cls}>{unknownMeta ? unknownMeta.badge : st.label}</span>
                     {item.receiptId && <span className="cp-hash">{item.receiptId}</span>}
                   </div>
                 </div>

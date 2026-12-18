@@ -1,4 +1,4 @@
-// Forge Custom UI Resolver entry point for jira:projectPage ("Context Drift Radar" v3.0).
+// Forge Custom UI Resolver entry point for jira:projectPage ("Context Drift Radar").
 // Supports live parallel drift sweep, JQL auto-discovery of untracked project work items,
 // one-click single-issue baseline capture, and one-click batch baseline capture for sprint kickoff.
 import ResolverPkg from '@forge/resolver';
@@ -21,6 +21,7 @@ export function extractTrustedProjectContext(req) {
     (typeof ctx.installContext === 'string' && ctx.installContext.trim()) ||
     '';
   const installScope = canonicalizeInstallScope(rawScope);
+  const siteUrl = typeof ctx.siteUrl === 'string' && ctx.siteUrl.trim() ? ctx.siteUrl.trim() : null;
   const projectKey =
     typeof ctx.extension?.project?.key === 'string' ? ctx.extension.project.key.trim() : '';
 
@@ -37,14 +38,14 @@ export function extractTrustedProjectContext(req) {
 
   return {
     ok: true,
-    principal: { accountId, installScope },
+    principal: { accountId, installScope, ...(siteUrl ? { siteUrl } : {}) },
     trustedProjectKey: projectKey.toUpperCase(),
   };
 }
 
 export function createProjectResolverHandlers(service = createCheckpointService()) {
   return {
-    async sweepProject(req) {
+    async sweepProject(req, { deadlineMs = null } = {}) {
       const trusted = extractTrustedProjectContext(req);
       if (!trusted.ok) {
         return {
@@ -60,6 +61,7 @@ export function createProjectResolverHandlers(service = createCheckpointService(
         projectKey: trusted.trustedProjectKey,
         actorSource: 'RADAR',
         includeDiscoveredUntracked: true,
+        deadlineMs: deadlineMs || Date.now() + 19_000,
       });
     },
 
@@ -79,16 +81,19 @@ export function createProjectResolverHandlers(service = createCheckpointService(
           message: `Issue key must belong to project ${trusted.trustedProjectKey}.`,
         };
       }
-      const slot = req?.payload?.slot || 'default';
+      const deadlineMs = Date.now() + 19_000;
+      const slot = req?.payload?.slot || 'coding-agent';
       const capRes = await service.captureCheckpoint({
         principal: trusted.principal,
         issueIdOrKey: rawKey.toUpperCase(),
+        expectedProjectKey: trusted.trustedProjectKey,
         slot,
         confirmReplace: req?.payload?.confirmReplace === true,
         actorSource: 'RADAR',
+        deadlineMs,
       });
       if (!capRes.ok) return capRes;
-      return this.sweepProject(req);
+      return this.sweepProject(req, { deadlineMs });
     },
 
     async batchCaptureUntracked(req) {
@@ -101,22 +106,36 @@ export function createProjectResolverHandlers(service = createCheckpointService(
         .filter((k) => typeof k === 'string' && isValidIssueKeyOrId(k))
         .map((k) => k.trim().toUpperCase())
         .filter((k) => k.startsWith(`${trusted.trustedProjectKey}-`))
-        .slice(0, 10);
+        .slice(0, 15);
 
-      const slot = req?.payload?.slot || 'default';
+      const invocationDeadlineMs = Date.now() + 20_000;
+      const batchPhaseDeadlineMs = Date.now() + 10_000;
+      const slot = req?.payload?.slot || 'coding-agent';
       let capturedCount = 0;
-      for (const issueKey of validProjectKeys) {
-        const res = await service.captureCheckpoint({
-          principal: trusted.principal,
-          issueIdOrKey: issueKey,
-          slot,
-          confirmReplace: false,
-          actorSource: 'RADAR',
-        });
-        if (res.ok) capturedCount += 1;
-      }
+      const lanes = Math.min(3, Math.max(1, validProjectKeys.length));
+      let nextIdx = 0;
+      await Promise.all(
+        Array.from({ length: lanes }, async () => {
+          while (nextIdx < validProjectKeys.length) {
+            if (Date.now() >= batchPhaseDeadlineMs) {
+              break;
+            }
+            const issueKey = validProjectKeys[nextIdx++];
+            const res = await service.captureCheckpoint({
+              principal: trusted.principal,
+              issueIdOrKey: issueKey,
+              expectedProjectKey: trusted.trustedProjectKey,
+              slot,
+              confirmReplace: false,
+              actorSource: 'RADAR',
+              deadlineMs: batchPhaseDeadlineMs + 2_000,
+            });
+            if (res.ok) capturedCount += 1;
+          }
+        })
+      );
 
-      const swept = await this.sweepProject(req);
+      const swept = await this.sweepProject(req, { deadlineMs: invocationDeadlineMs });
       return { ...swept, batchCapturedCount: capturedCount };
     },
   };

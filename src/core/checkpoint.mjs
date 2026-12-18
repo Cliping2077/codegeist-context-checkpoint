@@ -1,6 +1,6 @@
-// Production pure deterministic context comparison engine (v3.0 Connected Work Graph:
-// Jira Anchor + Structural ADF + Parent Epic/Story + Subtasks + Direct Blocking Links + Confluence ADF Specs).
-// Fully backwards-compatible with Snapshot v1 & v2. Zero Forge SDK, network, storage, or LLM calls.
+// Pure deterministic context comparison engine:
+// Jira Anchor + Structural ADF + Parent Epic/Story + Subtasks + Direct Blocking Links + Confluence ADF Specs.
+// Zero Forge SDK, network, storage, or LLM calls.
 import { createHash } from 'node:crypto';
 import { analyzeDescriptionStructure, diffAdfProfiles } from './adfAnalyzer.mjs';
 
@@ -28,13 +28,14 @@ export const REASON_CODES = Object.freeze({
 });
 
 export const LIMITS = Object.freeze({
-  MAX_DEPENDENCIES: 10,
-  MAX_SUBTASKS: 10,
-  MAX_CONFLUENCE_PAGES: 10,
+  MAX_DEPENDENCIES: 25,
+  MAX_SUBTASKS: 100,
+  MAX_CONFLUENCE_PAGES: 25,
   MAX_SLOTS_PER_ISSUE: 5,
   MAX_PROJECT_INDEX_ITEMS: 50,
   MAX_AUDIT_EVENTS: 15,
-  MAX_FIELD_BYTES: 262_144, // 256 KiB per field
+  MAX_FIELD_BYTES: 262_144, // 256 KiB per Jira text/ADF field
+  MAX_CONFLUENCE_ADF_BYTES: 4 * 1024 * 1024, // 4 MiB in-memory hashing cap for Confluence v2 ADF bodies (zero bytes stored in KVS)
   MAX_DEPTH: 64,
   MAX_ID_LENGTH: 32,
   DEFAULT_TTL_MS: 30 * 24 * 60 * 60 * 1000, // 30 days
@@ -42,11 +43,11 @@ export const LIMITS = Object.freeze({
 
 export const RECOMMENDATIONS = Object.freeze({
   [STATES.NONE]:
-    'No checkpoint exists in this slot for your account. Capture a checkpoint before handing the task to an agent.',
+    'No checkpoint exists in this slot yet. Capture a checkpoint before handing the task to an agent.',
   [STATES.SAME]:
     'Selected readable Jira fields, structural ADF sections, parent/subtasks, direct blocking dependencies, and linked Confluence specs match your captured fingerprint. Fingerprint equality does not guarantee code correctness or deployment safety.',
   [STATES.CHANGED]:
-    'Connected context drifted since your checkpoint. Review the highlighted Jira fields, ADF structural sections, parent/subtask changes, reopened blockers, or updated Confluence spec sections before continuing or merging.',
+    'Connected context drifted since your checkpoint. Review the highlighted Jira fields, ADF structural sections, parent/subtask changes, blocker regressions, or updated Confluence spec sections before continuing or merging.',
   [STATES.UNKNOWN]:
     'Some captured or current context could not be verified under your permissions. Do not assume context is unchanged; inspect the issue and linked specifications manually.',
 });
@@ -98,9 +99,9 @@ export function canonical(value, depth = 0) {
   throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Unsupported value type in context');
 }
 
-export function hashValue(value) {
+export function hashValue(value, maxBytes = LIMITS.MAX_FIELD_BYTES) {
   const serialized = JSON.stringify(canonical(value));
-  if (Buffer.byteLength(serialized, 'utf8') > LIMITS.MAX_FIELD_BYTES) {
+  if (Buffer.byteLength(serialized, 'utf8') > maxBytes) {
     throw new ValidationError(REASON_CODES.FIELD_SIZE_EXCEEDED, 'Field exceeds maximum byte limit');
   }
   return createHash('sha256').update(serialized, 'utf8').digest('hex');
@@ -187,11 +188,21 @@ function validateAndFingerprint(input) {
         throw new ValidationError(REASON_CODES.INCOMPLETE_CONTEXT, 'Incomplete dependency fields');
       }
       seenIds.add(dep.id);
+      const rawCat =
+        typeof dep.statusCategory === 'string' ? dep.statusCategory.trim().toLowerCase() : null;
+      const statusCategory =
+        rawCat === 'new' || rawCat === 'indeterminate' || rawCat === 'done' ? rawCat : null;
+      const rawDir =
+        typeof dep.direction === 'string' && dep.direction.trim().length <= 48
+          ? dep.direction.trim().toLowerCase()
+          : null;
       return {
         id: dep.id,
         summaryHash: hashValue(dep.summary),
         descriptionHash: hashValue(dep.description),
         statusHash: hashValue(dep.statusId),
+        ...(statusCategory ? { statusCategory } : {}),
+        ...(rawDir ? { direction: rawDir } : {}),
       };
     })
     .sort((a, b) => compareAscii(a.id, b.id));
@@ -290,7 +301,9 @@ function validateAndFingerprint(input) {
         );
       }
       seenConfIds.add(pg.id);
-      const confAdf = pg.adfDoc ? analyzeDescriptionStructure(pg.adfDoc) : null;
+      const confAdf = pg.adfDoc
+        ? analyzeDescriptionStructure(pg.adfDoc, { maxBytes: LIMITS.MAX_CONFLUENCE_ADF_BYTES })
+        : null;
       if (confAdf) {
         liveConfAnalyses.set(pg.id, confAdf);
       }
@@ -300,7 +313,12 @@ function validateAndFingerprint(input) {
         versionNumber: pg.versionNumber,
         versionHash: hashValue(pg.versionNumber),
         statusHash: hashValue(pg.status.trim().toLowerCase()),
-        ...(confAdf ? { bodyHash: hashValue(pg.adfDoc), adfProfile: confAdf.profile } : {}),
+        ...(confAdf
+          ? {
+              bodyHash: hashValue(pg.adfDoc, LIMITS.MAX_CONFLUENCE_ADF_BYTES),
+              adfProfile: confAdf.profile,
+            }
+          : {}),
       };
     })
     .sort((a, b) => compareAscii(a.id, b.id));
@@ -583,12 +601,39 @@ export function check(snapshot, input, options = {}) {
     confirmedChanges.push({ kind: 'anchor', field: 'confluenceSetHash' });
   }
 
+  const resolvedBlockerIds = [];
   for (const [id, curDep] of nowJiraMap.entries()) {
     if (oldJiraMap.has(id)) {
       const prevDep = oldJiraMap.get(id);
+      const summaryUnchanged = prevDep.summaryHash === curDep.summaryHash;
+      const descriptionUnchanged = prevDep.descriptionHash === curDep.descriptionHash;
       for (const field of ['summaryHash', 'descriptionHash', 'statusHash']) {
         if (prevDep[field] !== curDep[field]) {
-          confirmedChanges.push({ kind: 'dependency', sourceId: id, field });
+          if (field === 'statusHash') {
+            const isPureInboundForwardOrEquivalentDone =
+              summaryUnchanged &&
+              descriptionUnchanged &&
+              prevDep.direction === 'is blocked by' &&
+              curDep.direction === 'is blocked by' &&
+              Boolean(prevDep.statusCategory) &&
+              curDep.statusCategory === 'done';
+            if (isPureInboundForwardOrEquivalentDone) {
+              resolvedBlockerIds.push(id);
+              continue;
+            }
+            const isRegressionFromDone =
+              prevDep.statusCategory === 'done' &&
+              Boolean(curDep.statusCategory) &&
+              curDep.statusCategory !== 'done';
+            confirmedChanges.push({
+              kind: 'dependency',
+              sourceId: id,
+              field,
+              ...(isRegressionFromDone ? { transitionKind: 'blocker_regressed' } : {}),
+            });
+          } else {
+            confirmedChanges.push({ kind: 'dependency', sourceId: id, field });
+          }
         }
       }
     }
@@ -650,6 +695,7 @@ export function check(snapshot, input, options = {}) {
     status: confirmedChanges.length > 0 ? STATES.CHANGED : STATES.SAME,
     changes: confirmedChanges,
     reasonCodes: [],
+    ...(resolvedBlockerIds.length > 0 ? { resolvedBlockerIds } : {}),
     ...(structuralDiff ? { structuralDiff } : {}),
     ...(hasConfDiffs ? { confluenceDiffs: hasConfDiffs } : {}),
   };

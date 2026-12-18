@@ -1,12 +1,14 @@
-// Unified deterministic orchestration service v3.0 powering:
-// 1. Jira Issue Panel Cockpit (`jira:issuePanel` — ADF sections, Parent/Subtasks, Blockers, Confluence AST sections, SVG Topology, Merkle v3 Receipts)
+// Unified deterministic orchestration service powering:
+// 1. Jira Issue Panel Cockpit (`jira:issuePanel` — ADF sections, Parent/Subtasks, Blockers, Confluence AST sections, SVG Topology, Merkle Receipts)
 // 2. Jira Project Context Drift Radar (`jira:projectPage` — JQL auto-discovery, batch capture, parallel drift sweep)
-// 3. 4-Tool Atlassian MCP Server (`rovo:mcp`)
-// 4. Native Rovo Sentinel Agent (`rovo:agent`)
+// 3. Confluence Spec Lock Radar (`confluence:contentBylineItem` — O(1) dynamic byline & blast-radius inspector)
+// 4. Native Jira Workflow Drift Gate (`jira:workflowValidator`)
+// 5. 5-Tool Atlassian MCP Server (`rovo:mcp`), Native Skill (`rovo:skill`), & Context Sentinel Agent (`rovo:agent`)
 import {
   capture,
   check,
   isValidIssueId,
+  isSnapshotExpired,
   normalizeSlotName,
   ValidationError,
   STATES,
@@ -24,6 +26,7 @@ import {
 import {
   createCheckpointStore,
   isValidProjectKey,
+  isTeamSharedSlot,
   StoreSecurityError,
 } from './checkpointStore.mjs';
 import { createJiraAdapter } from './jiraAdapter.mjs';
@@ -44,6 +47,8 @@ function buildUnavailableReport({
   reasonCode,
   anchorMeta = null,
   checkpointAt = null,
+  availableSlots = [],
+  auditLog = [],
 }) {
   const safeReason = reasonCode || REASON_CODES.INCOMPLETE_CONTEXT;
   const hideStoredMetadata =
@@ -53,8 +58,15 @@ function buildUnavailableReport({
   return {
     status: STATES.UNKNOWN,
     slot,
+    scopeMode: isTeamSharedSlot(slot) ? 'team' : 'personal',
     checkedAt,
     ...(checkpointAt && !hideStoredMetadata ? { checkpointAt } : {}),
+    ...(!hideStoredMetadata && Array.isArray(availableSlots) && availableSlots.length > 0
+      ? { availableSlots }
+      : {}),
+    ...(!hideStoredMetadata && Array.isArray(auditLog) && auditLog.length > 0
+      ? { auditLog }
+      : {}),
     scope:
       anchorMeta && !hideStoredMetadata
         ? {
@@ -95,15 +107,28 @@ function enrichReport({
   availableSlots = [],
   auditLog = [],
   includeLivePreviews = true,
+  skipArtifacts = false,
 }) {
   const { liveView, contextInput } = live;
   const depKeyById = new Map(liveView.dependencies.map((d) => [d.id, d.key || d.id]));
   const subKeyById = new Map((liveView.subtasks || []).map((s) => [s.id, s.key || s.id]));
   const confById = new Map((liveView.confluencePages || []).map((p) => [p.id, p]));
 
+  const liveDepById = new Map(liveView.dependencies.map((d) => [d.id, d]));
   const currentSnapshotLike = capture(contextInput, checkedAt);
   const currentMerkle = buildSnapshotMerkleData(currentSnapshotLike);
-  const baselineMerkle = snapshot ? buildSnapshotMerkleData(snapshot) : null;
+  const rawBaselineMerkle = snapshot ? buildSnapshotMerkleData(snapshot) : null;
+  const hasForwardResolvedBlockers =
+    Boolean(snapshot) &&
+    coreResult.status === STATES.SAME &&
+    Array.isArray(coreResult.resolvedBlockerIds) &&
+    coreResult.resolvedBlockerIds.length > 0;
+  const effectiveBaselineSnapshot = hasForwardResolvedBlockers
+    ? { ...currentSnapshotLike, capturedAt: snapshot.capturedAt }
+    : snapshot;
+  const baselineMerkle = effectiveBaselineSnapshot
+    ? buildSnapshotMerkleData(effectiveBaselineSnapshot)
+    : null;
 
   const oldDepMap = new Map(
     snapshot && Array.isArray(snapshot.dependencies)
@@ -205,12 +230,20 @@ function enrichReport({
     }
     const curDepHashes = curDepMap.get(chg.sourceId);
     const oldDepHashes = oldDepMap.get(chg.sourceId);
+    const liveDep = liveDepById.get(chg.sourceId);
+    const regressionDetail =
+      chg.transitionKind === 'blocker_regressed'
+        ? liveDep?.statusName
+          ? `regressed from Done to ${liveDep.statusName}`
+          : 'regressed from Done'
+        : null;
     return {
       kind: 'dependency',
       field: fieldName,
       rawField: chg.field,
       sourceId: chg.sourceId,
       sourceKey: depKeyById.get(chg.sourceId) || null,
+      ...(regressionDetail ? { detail: regressionDetail } : {}),
       capturedFingerprint: oldDepHashes ? shortHash(oldDepHashes[chg.field]) : null,
       currentFingerprint: curDepHashes ? shortHash(curDepHashes[chg.field]) : null,
     };
@@ -223,6 +256,7 @@ function enrichReport({
   const report = {
     status: coreResult.status,
     slot,
+    scopeMode: isTeamSharedSlot(slot) ? 'team' : 'personal',
     checkedAt,
     ...(snapshot?.capturedAt ? { checkpointAt: snapshot.capturedAt } : {}),
     scope: {
@@ -257,6 +291,12 @@ function enrichReport({
       complete: !hasUnavailableReason,
     },
     changes: readableChanges,
+    ...(Array.isArray(coreResult.resolvedBlockerIds) && coreResult.resolvedBlockerIds.length > 0
+      ? {
+          resolvedBlockerIds: [...coreResult.resolvedBlockerIds],
+          resolvedBlockers: coreResult.resolvedBlockerIds.map((id) => depKeyById.get(id) || id),
+        }
+      : {}),
     structuralDiff: coreResult.structuralDiff || null,
     confluenceDiffs: coreResult.confluenceDiffs || null,
     reasonCodes: [...coreResult.reasonCodes],
@@ -265,34 +305,107 @@ function enrichReport({
     merkle: {
       receiptId: currentMerkle?.receiptId || null,
       baselineRoot: baselineMerkle?.merkleRoot || null,
+      ...(hasForwardResolvedBlockers && rawBaselineMerkle?.merkleRoot
+        ? { capturedBaselineRoot: rawBaselineMerkle.merkleRoot }
+        : {}),
       currentRoot: currentMerkle?.merkleRoot || null,
       leafCount: currentMerkle?.leafCount || 0,
+      liveLeaves: currentMerkle?.leaves || [],
     },
   };
 
-  report.artifacts = {
-    handoffPrompt: buildAgentHandoffPrompt({
-      issueKey: liveView.anchor.key,
-      slot,
-      report,
-      merkleRoot: baselineMerkle?.merkleRoot || currentMerkle?.merkleRoot,
-      receiptId: baselineMerkle?.receiptId || currentMerkle?.receiptId,
-    }),
-    prReceipt: buildPrVerificationReceipt({
-      issueKey: liveView.anchor.key,
-      slot,
-      report,
-      baselineMerkle,
-      currentMerkle,
-    }),
-    recoveryDeltaBrief: buildAgentRecoveryDeltaBrief({
-      issueKey: liveView.anchor.key,
-      slot,
-      report,
-      baselineMerkle,
-      currentMerkle,
-    }),
-  };
+  if (!skipArtifacts) {
+    report.artifacts = {
+      handoffPrompt: buildAgentHandoffPrompt({
+        issueKey: liveView.anchor.key,
+        slot,
+        report,
+        merkleRoot: baselineMerkle?.merkleRoot || currentMerkle?.merkleRoot,
+        receiptId: baselineMerkle?.receiptId || currentMerkle?.receiptId,
+      }),
+      prReceipt: buildPrVerificationReceipt({
+        issueKey: liveView.anchor.key,
+        slot,
+        report,
+        baselineMerkle,
+        currentMerkle,
+      }),
+      recoveryDeltaBrief: buildAgentRecoveryDeltaBrief({
+        issueKey: liveView.anchor.key,
+        slot,
+        report,
+        baselineMerkle,
+        currentMerkle,
+      }),
+    };
+  }
+
+  if (coreResult.status === STATES.CHANGED) {
+    const changedSectionOrdinals = new Set(
+      (coreResult.structuralDiff?.sectionDiffs || [])
+        .map((s) => s.ordinal)
+        .filter((ord) => Number.isInteger(ord))
+    );
+    const changedSectionNames = new Set(
+      (coreResult.structuralDiff?.sectionDiffs || [])
+        .map((s) => s.liveHeading)
+        .filter(Boolean)
+    );
+    const liveMutatedAnchorSections = (liveView.anchor.adfSections || [])
+      .filter((s) =>
+        changedSectionOrdinals.size > 0
+          ? changedSectionOrdinals.has(s.ordinal)
+          : changedSectionNames.has(s.headingText)
+      )
+      .slice(0, 6)
+      .map((s) => ({
+        heading: s.headingText,
+        level: s.level,
+        ...(s.previewText ? { liveExcerpt: String(s.previewText).slice(0, 480) } : {}),
+      }));
+
+    const driftedDepIds = new Set(
+      readableChanges.filter((c) => c.kind === 'dependency').map((c) => c.sourceId)
+    );
+    const liveDriftedDependencies = (liveView.dependencies || [])
+      .filter((d) => driftedDepIds.has(d.id))
+      .slice(0, 8)
+      .map((d) => ({
+        key: d.key || d.id,
+        direction: d.direction,
+        liveStatus: d.statusName,
+        liveSummary: String(d.summary || '').slice(0, 200),
+      }));
+
+    const liveDriftedConfluence = (liveView.confluencePages || [])
+      .filter((p) => Boolean(coreResult.confluenceDiffs?.[p.id]) || readableChanges.some((c) => c.kind === 'confluence' && c.sourceId === p.id))
+      .slice(0, 6)
+      .map((p) => ({
+        pageId: p.id,
+        title: p.title,
+        liveVersion: p.versionNumber,
+        driftedSections: (coreResult.confluenceDiffs?.[p.id]?.sectionDiffs || [])
+          .map((sd) => ({
+            changeType: sd.changeType,
+            ...(sd.liveHeading ? { heading: sd.liveHeading } : {}),
+            ...(sd.livePreview ? { liveExcerpt: String(sd.livePreview).slice(0, 480) } : {}),
+          }))
+          .slice(0, 6),
+      }));
+
+    report.driftedLiveContext = {
+      anchorSummary: liveView.anchor.summary,
+      ...(liveMutatedAnchorSections.length > 0
+        ? { mutatedAnchorSections: liveMutatedAnchorSections }
+        : {}),
+      ...(liveDriftedDependencies.length > 0
+        ? { driftedDependencies: liveDriftedDependencies }
+        : {}),
+      ...(liveDriftedConfluence.length > 0
+        ? { driftedConfluenceSpecs: liveDriftedConfluence }
+        : {}),
+    };
+  }
 
   if (includeLivePreviews) {
     const changedAnchorFields = new Set(
@@ -451,10 +564,100 @@ export function createCheckpointService({
     return {
       accountId: principal.accountId.trim(),
       installScope: principal.installScope.trim(),
+      ...(typeof principal.siteUrl === 'string' && principal.siteUrl.trim()
+        ? { siteUrl: principal.siteUrl.trim() }
+        : {}),
     };
   }
 
+  async function buildDeduplicatedLiveLoader(entries, cleanPrincipal, deadlineMs = null) {
+    const prevDepsByAnchor = new Map();
+    const prevConfsByAnchor = new Map();
+    const recordsByEntryKey = new Map();
+    const activeAnchors = new Set();
+
+    await Promise.all(
+      entries.map(async (entry) => {
+        const anchorId = entry.anchorId;
+        const rec =
+          entry?.storageKey && typeof store.getByStorageEntry === 'function'
+            ? await store.getByStorageEntry({
+                installScope: cleanPrincipal.installScope,
+                anchorId,
+                storageKey: entry.storageKey,
+                expectedOwnerHash: entry.ownerHash || null,
+              })
+            : await store.get({
+                ...cleanPrincipal,
+                anchorId,
+                slot: entry.slot,
+              });
+        const entryKey = entry?.storageKey || `${anchorId}:${entry.slot}`;
+        recordsByEntryKey.set(entryKey, rec);
+        if (!rec || (!rec.snapshot && !rec.corrupted)) {
+          return;
+        }
+        activeAnchors.add(anchorId);
+        if (!prevDepsByAnchor.has(anchorId)) {
+          prevDepsByAnchor.set(anchorId, new Set());
+          prevConfsByAnchor.set(anchorId, new Set());
+        }
+        for (const id of collectBaselineJiraIds(rec?.snapshot)) {
+          prevDepsByAnchor.get(anchorId).add(id);
+        }
+        for (const p of rec?.snapshot?.confluencePages || []) {
+          if (p?.id) prevConfsByAnchor.get(anchorId).add(p.id);
+        }
+      })
+    );
+
+    const uniqueAnchorIds = Array.from(activeAnchors);
+    const liveByAnchor = new Map();
+    const sharedRequestMemo = {
+      issues: new Map(),
+      confluencePages: new Map(),
+    };
+    const effectiveDeadline =
+      Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : Date.now() + 18_000;
+    await mapWithConcurrency(uniqueAnchorIds, 3, async (anchorId) => {
+      const remainingMs = effectiveDeadline - Date.now();
+      if (remainingMs <= 1_000) {
+        liveByAnchor.set(anchorId, {
+          ok: false,
+          reasonCode: REASON_CODES.TRANSIENT_API_ERROR,
+        });
+        return;
+      }
+      const live = await jiraAdapter.loadLiveContext(anchorId, {
+        previousDependencyIds: Array.from(prevDepsByAnchor.get(anchorId) || []),
+        previousConfluenceIds: Array.from(prevConfsByAnchor.get(anchorId) || []),
+        requestMemo: sharedRequestMemo,
+        siteUrl: cleanPrincipal.siteUrl || null,
+        installScope: cleanPrincipal.installScope,
+        timeoutMsOverride: Math.min(4_000, Math.max(1_000, remainingMs - 500)),
+      });
+      liveByAnchor.set(anchorId, live);
+    });
+    return { liveByAnchor, recordsByEntryKey };
+  }
+
   return {
+    async hasSlotRecord({ principal, anchorId, slot = 'default' }) {
+      try {
+        const cleanPrincipal = ensurePrincipal(principal);
+        const cleanSlot = normalizeSlotName(slot);
+        if (!isValidIssueId(String(anchorId || ''))) return false;
+        const rec = await store.get({
+          ...cleanPrincipal,
+          anchorId: String(anchorId),
+          slot: cleanSlot,
+        });
+        return Boolean(rec && (rec.snapshot || rec.corrupted));
+      } catch {
+        return false;
+      }
+    },
+
     async checkContext({
       principal,
       issueIdOrKey,
@@ -463,13 +666,19 @@ export function createCheckpointService({
       includeLivePreviews = true,
       actorSource = 'UI',
       recordAudit = false,
+      storageEntry = null,
+      preloadedLive = null,
+      preloadedStoredRecord = null,
+      lightweightSweep = false,
+      hintProjectKey = null,
+      hintPageId = null,
     }) {
       const checkedAt = nowIso();
       let cleanPrincipal;
       let cleanSlot;
       try {
         cleanPrincipal = ensurePrincipal(principal);
-        cleanSlot = normalizeSlotName(slot);
+        cleanSlot = normalizeSlotName(storageEntry?.slot || slot);
       } catch (err) {
         const code =
           err instanceof ValidationError ? err.code : REASON_CODES.UNTRUSTED_CONTEXT;
@@ -489,41 +698,102 @@ export function createCheckpointService({
         });
       }
 
-      let preloadedRecord = null;
-      if (trustedAnchorId && isValidIssueId(String(trustedAnchorId))) {
-        preloadedRecord = await store.get({
+      async function loadRecordForAnchor(anchorIdStr) {
+        if (
+          storageEntry?.storageKey &&
+          typeof store.getByStorageEntry === 'function'
+        ) {
+          return store.getByStorageEntry({
+            installScope: cleanPrincipal.installScope,
+            anchorId: anchorIdStr,
+            storageKey: storageEntry.storageKey,
+            expectedOwnerHash: storageEntry.ownerHash || null,
+          });
+        }
+        return store.get({
           ...cleanPrincipal,
-          anchorId: String(trustedAnchorId),
+          anchorId: anchorIdStr,
           slot: cleanSlot,
         });
+      }
+
+      let preloadedRecord = preloadedStoredRecord;
+      if (!preloadedRecord && trustedAnchorId && isValidIssueId(String(trustedAnchorId))) {
+        preloadedRecord = await loadRecordForAnchor(String(trustedAnchorId));
+      }
+
+      // Self-heal dangling/deleted reverse-index shards during sweeps & workflow gates:
+      // if the referenced KVS snapshot record is empty (not corrupted), treat as NO_CHECKPOINT
+      // immediately so deleted checkpoints never become permanent ghost CANNOT_VERIFY rows!
+      if (
+        preloadedRecord &&
+        !preloadedRecord.snapshot &&
+        !preloadedRecord.corrupted &&
+        (storageEntry || lightweightSweep)
+      ) {
+        if (storageEntry && isValidIssueId(String(targetRef)) && typeof store.remove === 'function') {
+          await store
+            .remove({
+              ...cleanPrincipal,
+              anchorId: String(targetRef),
+              slot: cleanSlot,
+              projectKey: hintProjectKey,
+              pageId: hintPageId,
+            })
+            .catch(() => {});
+        }
+        return {
+          status: STATES.NONE,
+          slot: cleanSlot,
+          scopeMode: isTeamSharedSlot(cleanSlot) ? 'team' : 'personal',
+          checkedAt,
+          scope: null,
+          changes: [],
+          structuralDiff: null,
+          confluenceDiffs: null,
+          reasonCodes: [],
+          recommendation: RECOMMENDATIONS[STATES.NONE],
+          merkle: null,
+          liveView: null,
+        };
       }
 
       const previousDepIds = collectBaselineJiraIds(preloadedRecord?.snapshot);
       const previousConfIds =
         preloadedRecord?.snapshot?.confluencePages?.map((p) => p.id) || [];
 
-      const firstLive = await jiraAdapter.loadLiveContext(String(targetRef).trim(), {
-        previousDependencyIds: previousDepIds,
-        previousConfluenceIds: previousConfIds,
-      });
+      const firstLive =
+        preloadedLive ||
+        (await jiraAdapter.loadLiveContext(String(targetRef).trim(), {
+          previousDependencyIds: previousDepIds,
+          previousConfluenceIds: previousConfIds,
+          siteUrl: cleanPrincipal.siteUrl || null,
+          installScope: cleanPrincipal.installScope,
+        }));
 
       if (!firstLive.ok) {
-        if (
-          firstLive.reasonCode === REASON_CODES.DEPENDENCY_LIMIT_EXCEEDED &&
-          firstLive.anchorMeta?.id
-        ) {
+        if (firstLive.anchorMeta?.id) {
           const rec =
             preloadedRecord ||
-            (await store.get({
-              ...cleanPrincipal,
-              anchorId: firstLive.anchorMeta.id,
-              slot: cleanSlot,
-            }));
+            (await loadRecordForAnchor(firstLive.anchorMeta.id));
+          const slotsForAnchor =
+            includeLivePreviews && !lightweightSweep && typeof store.listIssueSlots === 'function'
+              ? await store.listIssueSlots({
+                  ...cleanPrincipal,
+                  anchorId: firstLive.anchorMeta.id,
+                })
+              : [];
           if (!rec.snapshot && !rec.corrupted) {
+            const overLimitMsg =
+              firstLive.reasonCode === REASON_CODES.DEPENDENCY_LIMIT_EXCEEDED
+                ? `No checkpoint captured. This issue currently has more than ${LIMITS.MAX_DEPENDENCIES} direct blocking links, so a complete checkpoint cannot be captured until blocking links are within limit.`
+                : RECOMMENDATIONS[STATES.NONE];
             return {
               status: STATES.NONE,
               slot: cleanSlot,
+              scopeMode: isTeamSharedSlot(cleanSlot) ? 'team' : 'personal',
               checkedAt,
+              ...(slotsForAnchor.length > 0 ? { availableSlots: slotsForAnchor } : {}),
               scope: {
                 anchorId: firstLive.anchorMeta.id,
                 anchorKey: firstLive.anchorMeta.key,
@@ -533,17 +803,19 @@ export function createCheckpointService({
               },
               changes: [],
               structuralDiff: null,
-              reasonCodes: [REASON_CODES.DEPENDENCY_LIMIT_EXCEEDED],
-              recommendation: `No checkpoint captured. This issue currently has more than ${LIMITS.MAX_DEPENDENCIES} direct blocking links, so a complete checkpoint cannot be captured until blocking links are within limit.`,
+              reasonCodes: firstLive.reasonCode ? [firstLive.reasonCode] : [],
+              recommendation: overLimitMsg,
               liveView: null,
             };
           }
           return buildUnavailableReport({
             checkedAt,
             slot: cleanSlot,
-            reasonCode: REASON_CODES.DEPENDENCY_LIMIT_EXCEEDED,
+            reasonCode: firstLive.reasonCode,
             anchorMeta: firstLive.anchorMeta,
             checkpointAt: rec.snapshot?.capturedAt || null,
+            availableSlots: slotsForAnchor,
+            auditLog: rec.auditLog || [],
           });
         }
 
@@ -566,19 +838,19 @@ export function createCheckpointService({
       }
 
       const storedRecord =
-        preloadedRecord ||
-        (await store.get({
-          ...cleanPrincipal,
-          anchorId: resolvedAnchorId,
-          slot: cleanSlot,
-        }));
+        preloadedRecord || (await loadRecordForAnchor(resolvedAnchorId));
 
       if (storedRecord.corrupted) {
+        const corruptedSlots =
+          includeLivePreviews && !lightweightSweep && typeof store.listIssueSlots === 'function'
+            ? await store.listIssueSlots({ ...cleanPrincipal, anchorId: resolvedAnchorId })
+            : [];
         return buildUnavailableReport({
           checkedAt,
           slot: cleanSlot,
           reasonCode: REASON_CODES.INVALID_BASELINE,
           anchorMeta: firstLive.liveView.anchor,
+          availableSlots: corruptedSlots,
         });
       }
 
@@ -604,6 +876,8 @@ export function createCheckpointService({
           finalLive = await jiraAdapter.loadLiveContext(resolvedAnchorId, {
             previousDependencyIds: unprobedJira,
             previousConfluenceIds: unprobedConf,
+            siteUrl: cleanPrincipal.siteUrl || null,
+            installScope: cleanPrincipal.installScope,
           });
           if (!finalLive.ok) {
             return buildUnavailableReport({
@@ -617,14 +891,29 @@ export function createCheckpointService({
         }
       }
 
-      const coreResult = check(storedRecord.snapshot, finalLive.contextInput, {
-        verifiedRemovedIds: finalLive.verifiedRemovedIds,
-        verifiedRemovedConfluenceIds: finalLive.verifiedRemovedConfluenceIds || [],
-        enforceExpiry: true,
-        nowMs: nowMs(),
-        ttlMs,
-        includeStructuralDiff: true,
-      });
+      let coreResult;
+      try {
+        coreResult = check(storedRecord.snapshot, finalLive.contextInput, {
+          verifiedRemovedIds: finalLive.verifiedRemovedIds,
+          verifiedRemovedConfluenceIds: finalLive.verifiedRemovedConfluenceIds || [],
+          enforceExpiry: true,
+          nowMs: nowMs(),
+          ttlMs,
+          includeStructuralDiff: true,
+        });
+      } catch (err) {
+        const errCode =
+          err instanceof ValidationError || err instanceof StoreSecurityError
+            ? err.code
+            : REASON_CODES.FIELD_SIZE_EXCEEDED;
+        return buildUnavailableReport({
+          checkedAt,
+          slot: cleanSlot,
+          reasonCode: errCode,
+          anchorMeta: finalLive.liveView?.anchor || null,
+          checkpointAt: storedRecord.snapshot?.capturedAt || null,
+        });
+      }
 
       let auditLog = storedRecord.auditLog || [];
       if (recordAudit && storedRecord.snapshot) {
@@ -636,34 +925,66 @@ export function createCheckpointService({
           driftCount: coreResult.changes.length,
           reasonCodes: coreResult.reasonCodes,
         };
-        await store.appendAuditEvent(
-          { ...cleanPrincipal, anchorId: resolvedAnchorId, slot: cleanSlot },
-          auditEntry
-        );
+        try {
+          await store.appendAuditEvent(
+            { ...cleanPrincipal, anchorId: resolvedAnchorId, slot: cleanSlot },
+            auditEntry
+          );
+        } catch {
+          // Best-effort audit append must never crash deterministic verification
+        }
         auditLog = [auditEntry, ...auditLog].slice(0, LIMITS.MAX_AUDIT_EVENTS);
       }
 
-      const availableSlots = includeLivePreviews
-        ? await store.listIssueSlots({ ...cleanPrincipal, anchorId: resolvedAnchorId })
-        : [];
+      const availableSlots =
+        includeLivePreviews && !lightweightSweep
+          ? await store.listIssueSlots({ ...cleanPrincipal, anchorId: resolvedAnchorId })
+          : [];
 
-      const report = enrichReport({
-        coreResult,
-        checkedAt,
-        slot: cleanSlot,
-        snapshot: storedRecord.snapshot,
-        live: finalLive,
-        availableSlots,
-        auditLog,
-        includeLivePreviews,
-      });
+      let report;
+      try {
+        report = enrichReport({
+          coreResult,
+          checkedAt,
+          slot: cleanSlot,
+          snapshot: storedRecord.snapshot,
+          live: finalLive,
+          availableSlots,
+          auditLog,
+          includeLivePreviews,
+          skipArtifacts: lightweightSweep,
+        });
+      } catch (err) {
+        const errCode =
+          err instanceof ValidationError || err instanceof StoreSecurityError
+            ? err.code
+            : REASON_CODES.FIELD_SIZE_EXCEEDED;
+        return buildUnavailableReport({
+          checkedAt,
+          slot: cleanSlot,
+          reasonCode: errCode,
+          anchorMeta: finalLive.liveView?.anchor || null,
+          checkpointAt: storedRecord.snapshot?.capturedAt || null,
+        });
+      }
 
-      if (storedRecord.snapshot && typeof store.getPlatformEventPulses === 'function') {
+      if (
+        !lightweightSweep &&
+        storedRecord.snapshot &&
+        typeof store.getPlatformEventPulses === 'function'
+      ) {
         const pulseTargets = [
           { sourceKind: 'jira', sourceId: resolvedAnchorId },
           ...collectBaselineJiraIds(storedRecord.snapshot).map((id) => ({
             sourceKind: 'jira',
             sourceId: id,
+          })),
+          ...(finalLive.contextInput.parent?.id
+            ? [{ sourceKind: 'jira', sourceId: finalLive.contextInput.parent.id }]
+            : []),
+          ...(finalLive.contextInput.subtasks || []).map((st) => ({
+            sourceKind: 'jira',
+            sourceId: st.id,
           })),
           ...finalLive.contextInput.dependencies.map((d) => ({
             sourceKind: 'jira',
@@ -694,9 +1015,19 @@ export function createCheckpointService({
                 .sort()
                 .at(-1)
             : null;
+        const scopedPostBaselineCount = postBaseline.reduce((acc, p) => {
+          if (Array.isArray(p.recentEventAts) && p.recentEventAts.length > 0) {
+            const afterCount = p.recentEventAts.filter((ts) => {
+              const tMs = Date.parse(ts || '');
+              return Number.isFinite(capturedMs) && Number.isFinite(tMs) && tMs > capturedMs;
+            }).length;
+            return acc + Math.max(1, afterCount);
+          }
+          return acc + 1;
+        }, 0);
         report.liveEventPulse = {
           active: true,
-          postBaselineEventsCount: postBaseline.reduce((acc, p) => acc + (p.eventCount || 1), 0),
+          postBaselineEventsCount: scopedPostBaselineCount,
           touchedSourcesCount: postBaseline.length,
           latestEventAt,
           confluenceTriggered: postBaseline.some((p) => p.sourceKind === 'confluence'),
@@ -714,9 +1045,11 @@ export function createCheckpointService({
       principal,
       trustedAnchorId = null,
       issueIdOrKey = null,
+      expectedProjectKey = null,
       slot = 'default',
       confirmReplace = false,
       actorSource = 'UI',
+      deadlineMs = null,
     }) {
       const checkedAt = nowIso();
       let cleanPrincipal;
@@ -767,7 +1100,26 @@ export function createCheckpointService({
         }
       }
 
-      const live = await jiraAdapter.loadLiveContext(String(targetRef).trim());
+      const remainingForCap =
+        Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs - Date.now() : null;
+      if (remainingForCap !== null && remainingForCap <= 1_000) {
+        return {
+          ok: false,
+          errorCode: REASON_CODES.TRANSIENT_API_ERROR,
+          report: buildUnavailableReport({
+            checkedAt,
+            slot: cleanSlot,
+            reasonCode: REASON_CODES.TRANSIENT_API_ERROR,
+          }),
+        };
+      }
+      const live = await jiraAdapter.loadLiveContext(String(targetRef).trim(), {
+        siteUrl: cleanPrincipal.siteUrl || null,
+        installScope: cleanPrincipal.installScope,
+        ...(remainingForCap !== null
+          ? { timeoutMsOverride: Math.min(4_000, Math.max(1_000, remainingForCap - 500)) }
+          : {}),
+      });
       if (!live.ok) {
         return {
           ok: false,
@@ -793,6 +1145,23 @@ export function createCheckpointService({
           }),
         };
       }
+      if (
+        typeof expectedProjectKey === 'string' &&
+        expectedProjectKey.trim() &&
+        String(live.liveView?.anchor?.projectKey || '').toUpperCase() !==
+          expectedProjectKey.trim().toUpperCase()
+      ) {
+        return {
+          ok: false,
+          errorCode: REASON_CODES.UNTRUSTED_CONTEXT,
+          message: `Work item moved outside project ${expectedProjectKey.trim().toUpperCase()}.`,
+          report: buildUnavailableReport({
+            checkedAt,
+            slot: cleanSlot,
+            reasonCode: REASON_CODES.UNTRUSTED_CONTEXT,
+          }),
+        };
+      }
 
       const existing = await store.get({ ...cleanPrincipal, anchorId, slot: cleanSlot });
       if ((existing.snapshot || existing.corrupted) && confirmReplace !== true) {
@@ -804,7 +1173,26 @@ export function createCheckpointService({
         };
       }
 
-      const snapshot = capture(live.contextInput, checkedAt);
+      let snapshot;
+      try {
+        snapshot = capture(live.contextInput, checkedAt);
+      } catch (err) {
+        const errCode =
+          err instanceof ValidationError || err instanceof StoreSecurityError
+            ? err.code
+            : REASON_CODES.FIELD_SIZE_EXCEEDED;
+        return {
+          ok: false,
+          errorCode: errCode,
+          message: err.message,
+          report: buildUnavailableReport({
+            checkedAt,
+            slot: cleanSlot,
+            reasonCode: errCode,
+            anchorMeta: live.liveView?.anchor || null,
+          }),
+        };
+      }
       const merkle = buildSnapshotMerkleData(snapshot);
       const auditEntry = {
         at: checkedAt,
@@ -906,21 +1294,11 @@ export function createCheckpointService({
       }
 
       const anchorId = String(trustedAnchorId);
-      let resolvedProjKey = projectKey;
-      if (!resolvedProjKey) {
-        const liveProbe = await jiraAdapter.loadLiveContext(anchorId);
-        if (liveProbe.ok) {
-          resolvedProjKey = liveProbe.liveView.anchor.projectKey;
-        } else if (liveProbe.anchorMeta?.projectKey) {
-          resolvedProjKey = liveProbe.anchorMeta.projectKey;
-        }
-      }
-
       await store.remove({
         ...cleanPrincipal,
         anchorId,
         slot: cleanSlot,
-        projectKey: resolvedProjKey,
+        projectKey,
       });
 
       const report = await this.checkContext({
@@ -937,6 +1315,7 @@ export function createCheckpointService({
       projectKey,
       actorSource = 'RADAR',
       includeDiscoveredUntracked = true,
+      deadlineMs = null,
     }) {
       const sweptAt = nowIso();
       let cleanPrincipal;
@@ -968,13 +1347,26 @@ export function createCheckpointService({
         projectKey: cleanProjectKey,
       });
 
+      const effectiveDeadline =
+        Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : Date.now() + 19_000;
+      const {
+        liveByAnchor: projectLiveByAnchor,
+        recordsByEntryKey: projectRecordsByKey,
+      } = await buildDeduplicatedLiveLoader(tracked, cleanPrincipal, effectiveDeadline);
+
       const verifiedItems = await mapWithConcurrency(tracked, 3, async (entry) => {
+        const entryKey = entry?.storageKey || `${entry.anchorId}:${entry.slot}`;
         const report = await this.checkContext({
           principal: cleanPrincipal,
           trustedAnchorId: entry.anchorId,
           issueIdOrKey: entry.anchorId,
           slot: entry.slot,
+          storageEntry: entry.storageKey ? entry : null,
+          preloadedLive: projectLiveByAnchor.get(entry.anchorId) || null,
+          preloadedStoredRecord: projectRecordsByKey.get(entryKey) || null,
           includeLivePreviews: true,
+          lightweightSweep: true,
+          hintProjectKey: cleanProjectKey,
           actorSource,
           recordAudit: false,
         });
@@ -1015,9 +1407,16 @@ export function createCheckpointService({
       const trackedAnchorSet = new Set(activeItems.map((it) => it.anchorId).filter(Boolean));
 
       let untrackedItems = [];
-      if (includeDiscoveredUntracked && typeof jiraAdapter.searchProjectActiveIssues === 'function') {
+      const remainingForJql = effectiveDeadline - Date.now();
+      if (
+        includeDiscoveredUntracked &&
+        remainingForJql > 1_200 &&
+        typeof jiraAdapter.searchProjectActiveIssues === 'function'
+      ) {
         const discovered = await jiraAdapter.searchProjectActiveIssues(cleanProjectKey, {
           maxResults: 15,
+          excludeIds: Array.from(trackedAnchorSet),
+          timeoutMsOverride: Math.min(4_000, Math.max(1_000, remainingForJql - 400)),
         });
         untrackedItems = discovered.filter((d) => !trackedAnchorSet.has(d.anchorId));
       }
@@ -1033,15 +1432,17 @@ export function createCheckpointService({
       };
       summary.freshnessRatePercent =
         summary.totalTracked === 0
-          ? 100
+          ? null
           : Math.round((summary.unchangedCount / summary.totalTracked) * 100);
 
+      const freshnessDisplay =
+        summary.freshnessRatePercent === null ? '—' : `${summary.freshnessRatePercent}%`;
       const markdownLines = [
         `## Context Drift Radar — Project \`${cleanProjectKey}\` Readiness Sweep`,
         ``,
         `- **Swept At**: \`${sweptAt}\``,
-        `- **Active Personal Checkpoints**: \`${summary.totalTracked}\` (\`${summary.unchangedCount}\` Unchanged · \`${summary.reviewRequiredCount}\` Review Required · \`${summary.cannotVerifyCount}\` Cannot Verify)`,
-        `- **Context Freshness Score**: \`${summary.freshnessRatePercent}%\``,
+        `- **Active Project Checkpoints**: \`${summary.totalTracked}\` (\`${summary.unchangedCount}\` Unchanged · \`${summary.reviewRequiredCount}\` Review Required · \`${summary.cannotVerifyCount}\` Cannot Verify)`,
+        `- **Context Freshness Score**: \`${freshnessDisplay}\``,
         `- **Untracked Active Project Issues**: \`${summary.discoveredUntrackedCount}\``,
         ``,
       ];
@@ -1117,32 +1518,87 @@ export function createCheckpointService({
           ? issueKey.trim().toUpperCase()
           : `issue #${anchorId}`;
 
-      const slots = await store.listIssueSlots({
-        ...cleanPrincipal,
-        anchorId,
-      });
+      const activeLocks =
+        typeof store.listAllActiveIssueLocks === 'function'
+          ? await store.listAllActiveIssueLocks({
+              ...cleanPrincipal,
+              anchorId,
+            })
+          : (
+              await store.listIssueSlots({
+                ...cleanPrincipal,
+                anchorId,
+              })
+            ).map((s) => ({ slot: s.slot }));
 
-      if (!Array.isArray(slots) || slots.length === 0) {
+      if (!Array.isArray(activeLocks) || activeLocks.length === 0) {
         return {
           result: false,
           status: STATES.NONE,
           reasonCode: 'NO_CHECKPOINT',
-          errorMessage: `Context Checkpoint Gate [NO_CHECKPOINT]: No personal context baseline captured for ${issueLabel}. Capture a checkpoint in the Context Checkpoint panel or via Rovo/MCP before transitioning.`,
+          errorMessage: `Context Checkpoint Gate [NO_CHECKPOINT]: No context baseline captured for ${issueLabel}. Capture a checkpoint in the Context Checkpoint panel or via Rovo/MCP before transitioning.`,
         };
       }
 
+      // Preload all active snapshots on this work item so we execute ONE single live Jira+Confluence graph read
+      // (preventing 5x sequential REST fan-out inside Forge's 25-second synchronous workflowValidator window).
+      const cappedLocks = activeLocks.slice(0, LIMITS.MAX_SLOTS_PER_ISSUE * 2);
+      const preloadedSnapshots = await Promise.all(
+        cappedLocks.map(async (entry) => {
+          const slotName = normalizeSlotName(entry?.slot || 'default');
+          const rec =
+            entry?.storageKey && typeof store.getByStorageEntry === 'function'
+              ? await store.getByStorageEntry({
+                  installScope: cleanPrincipal.installScope,
+                  anchorId,
+                  storageKey: entry.storageKey,
+                  expectedOwnerHash: entry.ownerHash || null,
+                })
+              : await store.get({
+                  ...cleanPrincipal,
+                  anchorId,
+                  slot: slotName,
+                });
+          return { entry, slotName, rec };
+        })
+      );
+
+      const allPrevDepIds = new Set();
+      const allPrevConfIds = new Set();
+      for (const { rec } of preloadedSnapshots) {
+        for (const id of collectBaselineJiraIds(rec?.snapshot)) allPrevDepIds.add(id);
+        for (const p of rec?.snapshot?.confluencePages || []) {
+          if (p?.id) allPrevConfIds.add(p.id);
+        }
+      }
+
+      const sharedLive = await jiraAdapter.loadLiveContext(anchorId, {
+        previousDependencyIds: Array.from(allPrevDepIds),
+        previousConfluenceIds: Array.from(allPrevConfIds),
+        siteUrl: cleanPrincipal.siteUrl || null,
+        installScope: cleanPrincipal.installScope,
+      });
+
       const verifiedSlots = [];
-      for (const entry of slots.slice(0, LIMITS.MAX_SLOTS_PER_ISSUE)) {
-        const slotName = normalizeSlotName(entry?.slot || 'default');
+      for (const { entry, slotName, rec } of preloadedSnapshots) {
         const report = await this.checkContext({
           principal: cleanPrincipal,
           trustedAnchorId: anchorId,
           issueIdOrKey: anchorId,
           slot: slotName,
+          storageEntry: entry?.storageKey ? entry : null,
+          preloadedLive: sharedLive,
+          preloadedStoredRecord: rec || null,
           includeLivePreviews: false,
+          lightweightSweep: true,
           actorSource: 'WORKFLOW_GATE',
           recordAudit: true,
         });
+
+        // Skip dangling index shards whose underlying snapshot was already deleted
+        if (report.status === STATES.NONE) {
+          continue;
+        }
 
         if (report.status === STATES.CHANGED) {
           const receiptTag = report.merkle?.receiptId || 'REVIEW_REQUIRED';
@@ -1177,11 +1633,85 @@ export function createCheckpointService({
         });
       }
 
+      if (verifiedSlots.length === 0) {
+        return {
+          result: false,
+          status: STATES.NONE,
+          reasonCode: 'NO_CHECKPOINT',
+          errorMessage: `Context Checkpoint Gate [NO_CHECKPOINT]: No context baseline captured for ${issueLabel}. Capture a checkpoint in the Context Checkpoint panel or via Rovo/MCP before transitioning.`,
+        };
+      }
+
       return {
         result: true,
         status: STATES.SAME,
         verifiedSlots,
       };
+    },
+
+    async verifyNoBlockingTeamLocks({
+      principal,
+      anchorId,
+      excludeSlot = null,
+    }) {
+      let cleanPrincipal;
+      try {
+        cleanPrincipal = ensurePrincipal(principal);
+      } catch {
+        return { ok: false, reasonCode: REASON_CODES.UNTRUSTED_CONTEXT };
+      }
+      const cleanAnchorId = String(anchorId || '').trim();
+      if (!isValidIssueId(cleanAnchorId)) {
+        return { ok: true };
+      }
+      const teamLocks =
+        typeof store.listTeamIssueLocks === 'function'
+          ? await store.listTeamIssueLocks({
+              installScope: cleanPrincipal.installScope,
+              anchorId: cleanAnchorId,
+            })
+          : [];
+      const cleanExclude = excludeSlot ? normalizeSlotName(excludeSlot) : null;
+      const otherTeamLocks = teamLocks
+        .filter((l) => l && typeof l.slot === 'string' && l.slot !== cleanExclude)
+        .slice(0, LIMITS.MAX_SLOTS_PER_ISSUE * 2);
+      if (otherTeamLocks.length === 0) {
+        return { ok: true };
+      }
+
+      const {
+        liveByAnchor,
+        recordsByEntryKey,
+      } = await buildDeduplicatedLiveLoader(
+        otherTeamLocks.map((l) => ({ ...l, anchorId: cleanAnchorId })),
+        cleanPrincipal
+      );
+
+      for (const lock of otherTeamLocks) {
+        const entryKey = lock.storageKey || `${cleanAnchorId}:${lock.slot}`;
+        const report = await this.checkContext({
+          principal: cleanPrincipal,
+          trustedAnchorId: cleanAnchorId,
+          issueIdOrKey: cleanAnchorId,
+          slot: lock.slot,
+          storageEntry: lock,
+          preloadedLive: liveByAnchor.get(cleanAnchorId) || null,
+          preloadedStoredRecord: recordsByEntryKey.get(entryKey) || null,
+          includeLivePreviews: false,
+          lightweightSweep: true,
+          actorSource: 'MCP_GATE',
+          recordAudit: false,
+        });
+        if (report.status === STATES.CHANGED || report.status === STATES.UNKNOWN) {
+          return {
+            ok: false,
+            blockingSlot: lock.slot,
+            blockingStatus: report.status,
+            changes: report.changes || [],
+          };
+        }
+      }
+      return { ok: true };
     },
 
     async inspectConfluenceImpact({
@@ -1257,31 +1787,108 @@ export function createCheckpointService({
       }
 
       if (fastBylineOnly) {
-        const count = indexed.length;
-        return {
-          ok: true,
-          checkedAt,
-          pageId: cleanPageId,
-          summary: {
-            activeLocksCount: count,
-            freshCount: 0,
-            driftedCount: 0,
-            cannotVerifyCount: 0,
-            workflowGatesBlockedCount: 0,
-          },
-          bylineTitle: `Context Checkpoint · ${count} Agent Lock${count > 1 ? 's' : ''}`,
-          bylineTooltip: `${count} active Jira baseline(s) depend on this Confluence page. Click to inspect live spec drift and blocked transitions.`,
-          items: [],
-        };
+        if (typeof jiraAdapter.getConfluencePageMetadata === 'function') {
+          const count = indexed.length;
+          const pageMeta = await jiraAdapter.getConfluencePageMetadata(cleanPageId);
+          if (!pageMeta.ok) {
+            return {
+              ok: true,
+              checkedAt,
+              pageId: cleanPageId,
+              summary: {
+                activeLocksCount: count,
+                freshCount: 0,
+                driftedCount: 0,
+                cannotVerifyCount: count,
+                workflowGatesBlockedCount: count,
+              },
+              bylineTitle: `Context Checkpoint · ${count} Lock${count === 1 ? '' : 's'} (Verify)`,
+              bylineTooltip: `${count} linked Jira baseline(s) could not be verified under current Confluence permissions.`,
+              items: [],
+            };
+          }
+          const liveVer = pageMeta.page.versionNumber;
+          const currentNowMs = nowMs();
+          let expiredCount = 0;
+          let driftedCount = 0;
+          for (const it of indexed) {
+            if (it?.capturedAt && isSnapshotExpired({ capturedAt: it.capturedAt }, currentNowMs, ttlMs)) {
+              expiredCount += 1;
+            } else if (
+              Number.isInteger(it?.capturedVersionNumber) &&
+              it.capturedVersionNumber !== liveVer
+            ) {
+              driftedCount += 1;
+            }
+          }
+          const freshCount = Math.max(0, count - driftedCount - expiredCount);
+          const bylineTitle =
+            driftedCount > 0
+              ? `Context Checkpoint · ${count} Lock${count === 1 ? '' : 's'} (${driftedCount} Drift!)`
+              : expiredCount > 0
+              ? `Context Checkpoint · ${count} Lock${count === 1 ? '' : 's'} (Verify)`
+              : `Context Checkpoint · ${count} Agent Lock${count === 1 ? '' : 's'}`;
+          const bylineTooltip =
+            driftedCount > 0
+              ? `${driftedCount} locked Jira coding-agent baseline(s) drifted from this Confluence spec (v${liveVer}) — transitions are blocked until reviewed.`
+              : expiredCount > 0
+              ? `${expiredCount} linked Jira baseline(s) exceeded the 30-day TTL and require re-verification.`
+              : `${count} active Jira baseline(s) match Confluence version v${liveVer}. Click to inspect impact.`;
+          return {
+            ok: true,
+            checkedAt,
+            pageId: cleanPageId,
+            summary: {
+              activeLocksCount: count,
+              freshCount,
+              driftedCount,
+              cannotVerifyCount: expiredCount,
+              workflowGatesBlockedCount: driftedCount + expiredCount,
+            },
+            bylineTitle,
+            bylineTooltip,
+            items: [],
+          };
+        }
+        // Fallback for lightweight unit-test mock adapters without `getConfluencePageMetadata`
+        if (indexed.length > 3) {
+          const count = indexed.length;
+          return {
+            ok: true,
+            checkedAt,
+            pageId: cleanPageId,
+            summary: {
+              activeLocksCount: count,
+              freshCount: 0,
+              driftedCount: 0,
+              cannotVerifyCount: 0,
+              workflowGatesBlockedCount: 0,
+            },
+            bylineTitle: `Context Checkpoint · ${count} Agent Lock${count > 1 ? 's' : ''}`,
+            bylineTooltip: `${count} active Jira baseline(s) depend on this Confluence page. Click to inspect live spec drift and blocked transitions.`,
+            items: [],
+          };
+        }
       }
 
+      const {
+        liveByAnchor: confLiveByAnchor,
+        recordsByEntryKey: confRecordsByKey,
+      } = await buildDeduplicatedLiveLoader(indexed, cleanPrincipal);
+
       const evaluated = await mapWithConcurrency(indexed, 3, async (entry) => {
+        const entryKey = entry?.storageKey || `${entry.anchorId}:${entry.slot}`;
         const report = await this.checkContext({
           principal: cleanPrincipal,
           trustedAnchorId: entry.anchorId,
           issueIdOrKey: entry.anchorId,
           slot: entry.slot,
+          storageEntry: entry.storageKey ? entry : null,
+          preloadedLive: confLiveByAnchor.get(entry.anchorId) || null,
+          preloadedStoredRecord: confRecordsByKey.get(entryKey) || null,
           includeLivePreviews: true,
+          lightweightSweep: true,
+          hintPageId: cleanPageId,
           actorSource: 'CONFLUENCE_BYLINE',
           recordAudit: false,
         });
@@ -1302,6 +1909,21 @@ export function createCheckpointService({
             )
             .slice(0, 4) || [];
 
+        const unlinkedFromIssue = accessible && matchedConfPage === null;
+        const specVersionMoved =
+          accessible &&
+          matchedConfPage !== null &&
+          entry.capturedVersionNumber !== null &&
+          entry.capturedVersionNumber !== matchedConfPage.versionNumber;
+        const specChangeRecorded = accessible
+          ? report.changes.some(
+              (c) => c.kind === 'confluence' && String(c.sourceId) === cleanPageId
+            )
+          : false;
+        const specDrifted = Boolean(
+          unlinkedFromIssue || specVersionMoved || specChangeRecorded || pageDiff
+        );
+
         return {
           anchorId: accessible ? entry.anchorId : null,
           issueKey: accessible ? report.scope?.anchorKey || null : null,
@@ -1314,6 +1936,8 @@ export function createCheckpointService({
           capturedAt: accessible ? report.checkpointAt || entry.capturedAt : null,
           capturedVersionNumber: entry.capturedVersionNumber ?? null,
           liveVersionNumber: matchedConfPage?.versionNumber ?? null,
+          unlinkedFromIssue,
+          specDrifted,
           pageTitle: matchedConfPage?.title || null,
           driftedSections,
           otherDriftCount: accessible

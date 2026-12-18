@@ -30,7 +30,7 @@ const STATUS_META = {
   },
 };
 
-const PRESET_SLOTS = ['default', 'coding-agent', 'pre-pr', 'qa-handoff'];
+const PRESET_SLOTS = ['coding-agent', 'pre-pr', 'qa-handoff', 'default'];
 const VALID_JIRA_KEY = /^[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}$/i;
 
 function formatTimestamp(iso) {
@@ -38,6 +38,81 @@ function formatTimestamp(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC');
+}
+
+function formatRelativeTime(iso) {
+  if (!iso || typeof iso !== 'string') return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 45) return 'just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function isTeamSlotName(slot) {
+  const s = String(slot || 'default').toLowerCase();
+  return s !== 'default' && !s.startsWith('personal');
+}
+
+function isAnchorNodeDrifted(anchor) {
+  return Boolean(
+    anchor?.summaryChanged ||
+      anchor?.descriptionChanged ||
+      anchor?.dependencySetChanged ||
+      anchor?.confluenceSetChanged ||
+      anchor?.parentLinkChanged ||
+      anchor?.subtaskSetChanged
+  );
+}
+
+function describeUnknownReportReason(reasonCodes = [], fallbackRecommendation = '') {
+  const codes = Array.isArray(reasonCodes) ? reasonCodes : [];
+  if (codes.includes('EXPIRED_BASELINE')) {
+    return {
+      title: 'Baseline expired (>30-day TTL)',
+      recommendation:
+        'This checkpoint exceeded the 30-day freshness TTL. Re-verify current requirements and replace the checkpoint before handing off or transitioning.',
+    };
+  }
+  if (
+    codes.includes('FIELD_SIZE_EXCEEDED') ||
+    codes.includes('DEPENDENCY_LIMIT_EXCEEDED') ||
+    codes.includes('SUBTASK_LIMIT_EXCEEDED') ||
+    codes.includes('CONFLUENCE_LIMIT_EXCEEDED')
+  ) {
+    return {
+      title: 'Scope bounds exceeded — fail-closed',
+      recommendation:
+        'Work-item size or linked-graph count exceeded deterministic verification bounds. Reduce scope or verify manually before proceeding.',
+    };
+  }
+  if (codes.includes('TRANSIENT_API_ERROR')) {
+    return {
+      title: 'Temporary API timeout or rate limit',
+      recommendation:
+        'A Jira or Confluence API request timed out or hit a temporary rate limit. Click Re-check to retry verification.',
+    };
+  }
+  if (codes.includes('CONCURRENT_MODIFICATION')) {
+    return {
+      title: 'Concurrent edit detected mid-check',
+      recommendation:
+        'The work item or its links changed while verification was in flight. Click Re-check for a clean atomic snapshot.',
+    };
+  }
+  if (codes.includes('INVALID_BASELINE')) {
+    return {
+      title: 'Stored baseline integrity error',
+      recommendation:
+        'The stored baseline record failed integrity validation. Replace the checkpoint to establish a clean baseline.',
+    };
+  }
+  return {
+    title: 'Cannot verify context',
+    recommendation: fallbackRecommendation,
+  };
 }
 
 function truncateText(str, max = 22) {
@@ -118,8 +193,12 @@ function MerkleTreeDiagram({ report }) {
   const leaves = [
     {
       label: `Anchor: ${anchor?.key || 'Issue'}`,
-      sub: anchor?.descriptionChanged || anchor?.summaryChanged ? 'Mutated' : 'Verified',
-      drifted: Boolean(anchor?.descriptionChanged || anchor?.summaryChanged),
+      sub: isAnchorNodeDrifted(anchor)
+        ? 'Mutated'
+        : report.status === 'CANNOT_VERIFY'
+        ? 'Unverified'
+        : 'Verified',
+      drifted: isAnchorNodeDrifted(anchor),
     },
     ...deps.slice(0, 2).map((d) => ({
       label: `Blocker: ${d.key || `#${d.id}`}`,
@@ -143,12 +222,13 @@ function MerkleTreeDiagram({ report }) {
       : 'cp-svg-node-none';
 
   return (
-    <svg
-      className="cp-merkle-svg"
-      viewBox="0 0 640 165"
-      role="img"
-      aria-label="Binary SHA-256 Merkle tree commitment diagram"
-    >
+    <div className="cp-svg-scroll">
+      <svg
+        className="cp-merkle-svg"
+        viewBox="0 0 640 165"
+        role="img"
+        aria-label="Binary SHA-256 Merkle tree commitment diagram"
+      >
       {leaves.map((lf, idx) => {
         const spacing = 152;
         const startX = 320 - ((leaves.length - 1) * spacing) / 2 - 68;
@@ -176,6 +256,8 @@ function MerkleTreeDiagram({ report }) {
                   ? 'cp-svg-node-changed'
                   : report.status === 'UNCHANGED'
                   ? 'cp-svg-node-same'
+                  : report.status === 'CANNOT_VERIFY'
+                  ? 'cp-svg-node-unknown'
                   : 'cp-svg-node-none'
               }
             />
@@ -193,9 +275,14 @@ function MerkleTreeDiagram({ report }) {
         {`Merkle Root · ${merkle.receiptId || 'Pending'}`}
       </text>
       <text x="214" y="46" className="cp-svg-sub">
-        {`${merkle.currentRoot ? `${merkle.currentRoot.slice(0, 18)}…` : '—'} (${merkle.leafCount || leaves.length} leaves)`}
+        {`${merkle.currentRoot ? `${merkle.currentRoot.slice(0, 18)}…` : '—'} (${
+          (merkle.leafCount || leaves.length) > leaves.length
+            ? `${leaves.length} shown + ${(merkle.leafCount || leaves.length) - leaves.length} more leaves`
+            : `${merkle.leafCount || leaves.length} leaves`
+        })`}
       </text>
-    </svg>
+      </svg>
+    </div>
   );
 }
 
@@ -234,6 +321,7 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
     ...confPages.slice(0, 3).map((pg) => ({
       kind: 'conf',
       id: `conf-${pg.id}`,
+      pageId: pg.id,
       title: truncateText(`Spec: ${pg.title}`, 21),
       sub:
         pg.capturedVersionNumber && pg.capturedVersionNumber !== pg.versionNumber
@@ -251,7 +339,7 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
   const bottomSubs = subtasks.slice(0, 3);
 
   const anchorStatusMeta = STATUS_META[report.status] || STATUS_META.CANNOT_VERIFY;
-  const anchorDrifted = anchor.summaryChanged || anchor.descriptionChanged;
+  const anchorDrifted = isAnchorNodeDrifted(anchor);
   const anchorNodeClass =
     report.status === 'CANNOT_VERIFY'
       ? 'cp-svg-node-unknown'
@@ -259,10 +347,20 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
       ? 'cp-svg-node-changed'
       : anchorStatusMeta.svgNodeClass;
 
+  const topTierBottom = topNodes.length > 0 ? 58 : 12;
+  const maxSideCount = Math.max(inbound.length, outbound.length);
+  const sideSpanH = maxSideCount > 0 ? (maxSideCount - 1) * 48 + 40 : 0;
   const centerX = 240;
-  const centerY = 128;
   const boxW = 160;
   const boxH = 54;
+  const minCenterMidY = topTierBottom + 28 + Math.max(boxH / 2, sideSpanH / 2);
+  const centerY = Math.round(minCenterMidY - boxH / 2);
+  const sideBottomY =
+    maxSideCount > 0 ? Math.round(centerY + boxH / 2 + sideSpanH / 2) : centerY + boxH;
+  const contentBottomY = Math.max(centerY + boxH, sideBottomY);
+  const bottomTierY = contentBottomY + 34;
+  const svgTotalHeight =
+    bottomSubs.length > 0 ? bottomTierY + 40 + 36 : contentBottomY + 38;
 
   const nodeCatalog = new Map();
   nodeCatalog.set('anchor', {
@@ -282,6 +380,7 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
       drifted: tn.drifted,
       jiraKey: tn.jiraKey,
       webui: tn.webui,
+      pageId: tn.pageId,
     });
   }
   for (const dep of [...inbound, ...outbound]) {
@@ -292,6 +391,8 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
       fullTitle: dep.summary,
       detail: drifted
         ? `Drift detected: ${dep.isNewSinceCheckpoint ? 'newly added link' : dep.changedFields.join(', ')}`
+        : report.status === 'CANNOT_VERIFY'
+        ? `Status: ${dep.statusName} · Unverified`
         : `Status: ${dep.statusName} · Verified match`,
       drifted,
       jiraKey: dep.key,
@@ -319,11 +420,20 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
       ? 'cp-svg-bezier-same'
       : 'cp-svg-bezier';
 
+  const allInboundCount = deps.filter((d) => d.direction.includes('is blocked by')).length;
+  const allOutboundCount = deps.filter((d) => !d.direction.includes('is blocked by')).length;
+  const hiddenNodeCount =
+    Math.max(0, allInboundCount - inbound.length) +
+    Math.max(0, allOutboundCount - outbound.length) +
+    Math.max(0, confPages.length - 3) +
+    Math.max(0, subtasks.length - 3);
+
   return (
     <div className="cp-topology-wrap">
+      <div className="cp-svg-scroll">
       <svg
         className="cp-topology-svg"
-        viewBox="0 0 640 314"
+        viewBox={`0 0 640 ${svgTotalHeight}`}
         role="img"
         aria-label="Interactive connected Jira hierarchy, blockers, and Confluence specification topology"
       >
@@ -364,7 +474,7 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
 
         {/* Left Tier: Upstream Blockers */}
         {inbound.map((dep, idx) => {
-          const stepY = Math.min(46, 178 / Math.max(1, inbound.length));
+          const stepY = 48;
           const startY = centerY + 27 - ((inbound.length - 1) * stepY) / 2 - 20;
           const x = 12;
           const y = startY + idx * stepY;
@@ -392,6 +502,8 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
                     ? 'cp-svg-node-changed'
                     : report.status === 'NO_CHECKPOINT'
                     ? 'cp-svg-node-none'
+                    : report.status === 'CANNOT_VERIFY'
+                    ? 'cp-svg-node-unknown'
                     : 'cp-svg-node-same'
                 }${isSel ? ' cp-svg-node-selected' : ''}`}
               />
@@ -433,7 +545,7 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
           const spacing = 162;
           const startX = 320 - ((bottomSubs.length - 1) * spacing) / 2 - 75;
           const x = startX + idx * spacing;
-          const y = 236;
+          const y = bottomTierY;
           const drifted = st.isNewSinceCheckpoint || st.changedFields?.length > 0;
           const nid = `sub-${st.id}`;
           const isSel = selectedNodeId === nid;
@@ -458,6 +570,8 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
                     ? 'cp-svg-node-changed'
                     : report.status === 'NO_CHECKPOINT'
                     ? 'cp-svg-node-none'
+                    : report.status === 'CANNOT_VERIFY'
+                    ? 'cp-svg-node-unknown'
                     : 'cp-svg-node-same'
                 }${isSel ? ' cp-svg-node-selected' : ''}`}
               />
@@ -475,7 +589,7 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
 
         {/* Right Tier: Downstream Blocked Items */}
         {outbound.map((dep, idx) => {
-          const stepY = Math.min(46, 178 / Math.max(1, outbound.length));
+          const stepY = 48;
           const startY = centerY + 27 - ((outbound.length - 1) * stepY) / 2 - 20;
           const x = 474;
           const y = startY + idx * stepY;
@@ -503,6 +617,8 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
                     ? 'cp-svg-node-changed'
                     : report.status === 'NO_CHECKPOINT'
                     ? 'cp-svg-node-none'
+                    : report.status === 'CANNOT_VERIFY'
+                    ? 'cp-svg-node-unknown'
                     : 'cp-svg-node-same'
                 }${isSel ? ' cp-svg-node-selected' : ''}`}
               />
@@ -518,10 +634,13 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
           );
         })}
 
-        <text x="14" y="302" className="cp-svg-sub">
-          Click any node to inspect live fingerprints &amp; open directly in Jira or Confluence
+        <text x="14" y={svgTotalHeight - 12} className="cp-svg-sub">
+          {hiddenNodeCount > 0
+            ? `Showing primary graph (+${hiddenNodeCount} additional nodes verified in Overview) · Click any node to inspect`
+            : 'Click any node to inspect live fingerprints & open directly in Jira or Confluence'}
         </text>
       </svg>
+      </div>
 
       {inspected && (
         <div className="cp-inspector-card" role="region" aria-label="Selected topology node inspector">
@@ -542,11 +661,11 @@ function ConnectedTopologySvg({ report, issueKey, onOpenIssue, onOpenConfluence 
                 Open in Jira →
               </button>
             )}
-            {inspected.webui && onOpenConfluence && (
+            {(inspected.webui || inspected.pageId) && onOpenConfluence && (
               <button
                 type="button"
                 className="cp-btn-link"
-                onClick={() => onOpenConfluence(inspected.webui)}
+                onClick={() => onOpenConfluence(inspected.webui, inspected.pageId)}
               >
                 Open in Confluence →
               </button>
@@ -564,9 +683,10 @@ export default function App({
   bridge = { invoke, view, router },
   initialReport = null,
   initialIssueKey = null,
+  initialTab = 'scope',
 }) {
-  const [selectedSlot, setSelectedSlot] = useState(initialReport?.slot || 'default');
-  const [activeTab, setActiveTab] = useState('scope');
+  const [selectedSlot, setSelectedSlot] = useState(initialReport?.slot || 'coding-agent');
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [report, setReport] = useState(initialReport);
   const [issueKey, setIssueKey] = useState(initialIssueKey);
   const [busyAction, setBusyAction] = useState(initialReport ? null : 'loading');
@@ -578,6 +698,13 @@ export default function App({
   const [merkleCheckResult, setMerkleCheckResult] = useState(null);
   const inFlightRef = useRef(false);
   const lastAutoSyncMsRef = useRef(0);
+  const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (bridge.view?.theme?.enable) {
@@ -603,12 +730,31 @@ export default function App({
   }, []);
 
   const loadStatus = useCallback(
-    (actionLabel = 'recheck', targetSlot = selectedSlot, recordAudit = false) =>
+    (actionLabel = 'recheck', targetSlot = selectedSlot, recordAudit = false, autoSelectActive = false) =>
       runExclusive(actionLabel, async () => {
         const resolverMethod = recordAudit ? 'recheck' : 'getStatus';
         const res = await bridge.invoke(resolverMethod, { slot: targetSlot });
         if (res?.issueKey) setIssueKey(res.issueKey);
         if (res?.report) {
+          if (
+            autoSelectActive &&
+            res.report.status === 'NO_CHECKPOINT' &&
+            Array.isArray(res.report.availableSlots) &&
+            res.report.availableSlots.length > 0
+          ) {
+            const preferred =
+              res.report.availableSlots.find((s) => s.slot === 'coding-agent')?.slot ||
+              res.report.availableSlots[0].slot;
+            if (preferred && preferred !== targetSlot) {
+              setSelectedSlot(preferred);
+              const second = await bridge.invoke('getStatus', { slot: preferred });
+              if (second?.issueKey) setIssueKey(second.issueKey);
+              if (second?.report) {
+                setReport(second.report);
+                return;
+              }
+            }
+          }
           setReport(res.report);
         } else {
           setErrorMsg('Received an unexpected response from resolver.');
@@ -619,7 +765,7 @@ export default function App({
 
   useEffect(() => {
     if (!initialReport) {
-      loadStatus('loading', selectedSlot, false);
+      loadStatus('loading', selectedSlot, false, true);
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -711,16 +857,28 @@ export default function App({
   const handleOpenIssue = (key) => {
     if (!key || !VALID_JIRA_KEY.test(key)) return;
     if (bridge.router?.open) {
-      bridge.router.open(`/browse/${encodeURIComponent(key)}`).catch(() => {});
+      bridge.router
+        .open({ target: 'issue', issueKey: key })
+        .catch(() => bridge.router.open(`/browse/${encodeURIComponent(key)}`).catch(() => {}));
     }
   };
 
-  const handleOpenConfluence = (webuiPath) => {
+  const handleOpenConfluence = (webuiPath, pageId = null) => {
+    if (!bridge.router?.open) return;
+    if (pageId && /^[0-9]{1,20}$/.test(String(pageId))) {
+      bridge.router
+        .open({ target: 'contentView', contentId: String(pageId) })
+        .catch(() => {
+          if (typeof webuiPath === 'string' && webuiPath.startsWith('/')) {
+            const pathWithWiki = webuiPath.startsWith('/wiki/') ? webuiPath : `/wiki${webuiPath}`;
+            bridge.router.open(pathWithWiki).catch(() => {});
+          }
+        });
+      return;
+    }
     if (typeof webuiPath !== 'string' || !webuiPath.startsWith('/')) return;
     const pathWithWiki = webuiPath.startsWith('/wiki/') ? webuiPath : `/wiki${webuiPath}`;
-    if (bridge.router?.open) {
-      bridge.router.open(pathWithWiki).catch(() => {});
-    }
+    bridge.router.open(pathWithWiki).catch(() => {});
   };
 
   const handleCopyText = async (label, text) => {
@@ -730,7 +888,8 @@ export default function App({
         ? `Copied ${label} to clipboard.`
         : `Clipboard restricted by browser — select and copy from the ${label} box below.`
     );
-    setTimeout(() => setCopiedBanner(null), 3000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setCopiedBanner(null), 3000);
   };
 
   const activeReport = sandboxStep
@@ -742,10 +901,7 @@ export default function App({
   const hasBaseline =
     !sandboxStep &&
     (Boolean(activeReport?.checkpointAt) ||
-      (activeReport &&
-        activeReport.status !== 'NO_CHECKPOINT' &&
-        !activeReport.reasonCodes?.includes('ANCHOR_UNAVAILABLE') &&
-        !activeReport.reasonCodes?.includes('UNTRUSTED_CONTEXT')));
+      Boolean(activeReport?.reasonCodes?.includes('INVALID_BASELINE')));
   const isBusy = busyAction !== null;
   const liveAnchor = activeReport?.liveView?.anchor || null;
   const liveParent = activeReport?.liveView?.parent || null;
@@ -762,10 +918,22 @@ export default function App({
   const steadyItems = [];
 
   if (liveAnchor) {
-    const anchorDrifted = Boolean(liveAnchor.summaryChanged || liveAnchor.descriptionChanged);
+    const anchorDrifted = isAnchorNodeDrifted(liveAnchor);
     const anchorDiffNotes = [];
     if (liveAnchor.summaryChanged) {
       anchorDiffNotes.push('Task summary edited');
+    }
+    if (liveAnchor.dependencySetChanged) {
+      anchorDiffNotes.push('Direct blocking dependency links added or removed');
+    }
+    if (liveAnchor.confluenceSetChanged) {
+      anchorDiffNotes.push('Linked Confluence specification pages added or removed');
+    }
+    if (liveAnchor.parentLinkChanged && !liveParent) {
+      anchorDiffNotes.push('Parent Epic or Story unlinked');
+    }
+    if (liveAnchor.subtaskSetChanged) {
+      anchorDiffNotes.push('Direct subtask list modified');
     }
     if (activeReport?.structuralDiff?.facetChanges?.length > 0) {
       for (const fc of activeReport.structuralDiff.facetChanges) {
@@ -829,7 +997,7 @@ export default function App({
       kind: 'confluence',
       title: pg.title || `Confluence #${pg.id}`,
       linkLabel: pg.title || `Confluence #${pg.id}`,
-      onOpen: pg.webui ? () => handleOpenConfluence(pg.webui) : null,
+      onOpen: pg.webui || pg.id ? () => handleOpenConfluence(pg.webui, pg.id) : null,
       subtitle: `Confluence · v${pg.versionNumber}${pg.adfSectionCount > 0 ? ` · ${pg.adfSectionCount} sections` : ''}`,
       diffNotes: confDiffNotes,
       badges: confBadges,
@@ -916,6 +1084,8 @@ export default function App({
       ? 'cp-dot cp-dot-changed cp-v7-item-dot'
       : activeReport?.status === 'NO_CHECKPOINT'
       ? 'cp-dot cp-dot-none cp-v7-item-dot'
+      : activeReport?.status === 'CANNOT_VERIFY'
+      ? 'cp-dot cp-dot-unknown cp-v7-item-dot'
       : 'cp-dot cp-dot-same cp-v7-item-dot';
 
     return (
@@ -964,13 +1134,22 @@ export default function App({
             </div>
           ) : (
             <span className="cp-v7-meta-line">
-              {activeReport?.status === 'NO_CHECKPOINT' ? 'Monitored' : 'Matched'}
+              {activeReport?.status === 'NO_CHECKPOINT'
+                ? 'Monitored'
+                : activeReport?.status === 'CANNOT_VERIFY'
+                ? 'Unverified'
+                : 'Matched'}
             </span>
           )}
         </div>
       </div>
     );
   };
+
+  const unknownInfo =
+    activeReport?.status === 'CANNOT_VERIFY'
+      ? describeUnknownReportReason(activeReport.reasonCodes, activeReport.recommendation)
+      : null;
 
   const heroTitle =
     activeReport?.status === 'UNCHANGED'
@@ -980,11 +1159,19 @@ export default function App({
           (activeReport.changes?.length || driftedItems.length || 1) === 1 ? '' : 's'
         } detected`
       : activeReport?.status === 'CANNOT_VERIFY'
-      ? 'Cannot verify context'
+      ? unknownInfo.title
       : 'No baseline locked yet';
+
+  const heroRecommendation =
+    activeReport?.status === 'CANNOT_VERIFY'
+      ? unknownInfo.recommendation
+      : activeReport?.recommendation;
 
   const gateLabel =
     activeReport?.status === 'UNCHANGED' ? 'Workflow Gate: Pass' : 'Workflow Gate: Blocked';
+
+  const displayedSlot = sandboxStep ? 'coding-agent' : selectedSlot;
+  const activeScopeBadge = isTeamSlotName(displayedSlot) ? 'Team slot' : 'Personal slot';
 
   return (
     <div className="cp-v7-shell" aria-busy={isBusy}>
@@ -995,8 +1182,8 @@ export default function App({
             <select
               className="cp-v7-slot-select"
               aria-label="Baseline slot"
-              value={selectedSlot}
-              disabled={isBusy}
+              value={displayedSlot}
+              disabled={isBusy || Boolean(sandboxStep)}
               onChange={(e) => handleSelectSlot(e.target.value)}
             >
               {allSlotNames.map((slotName) => (
@@ -1016,6 +1203,7 @@ export default function App({
               />
             </svg>
           </span>
+          <span className="cp-key-pill">{activeScopeBadge}</span>
         </div>
 
         {activeReport && (
@@ -1096,7 +1284,9 @@ export default function App({
       {confirmMode === 'delete' && (
         <div className="cp-confirm-box" role="region" aria-label="Confirm checkpoint deletion">
           <p className="cp-confirm-text">
-            Delete your checkpoint in slot &ldquo;{selectedSlot}&rdquo; for this work item?
+            {isTeamSlotName(selectedSlot)
+              ? `Delete shared team checkpoint "${selectedSlot}" for this work item? This removes the active team lock across Jira Workflow Gates, Project Radar, and Confluence Bylines for all teammates.`
+              : `Delete your personal checkpoint in slot "${selectedSlot}" for this work item?`}
           </p>
           <div className="cp-actions">
             <button
@@ -1179,15 +1369,30 @@ export default function App({
                   <div className="cp-v7-hero-title-row">
                     <h2 className="cp-v7-hero-title">{heroTitle}</h2>
                     <span className={meta.lozengeClass}>{meta.label}</span>
-                    {activeReport.liveEventPulse?.postBaselineEventsCount > 0 && (
-                      <span className="cp-v9-pulse-pill">
-                        Live event synced
-                      </span>
-                    )}
+                    {activeReport.status === 'REVIEW_REQUIRED' &&
+                      activeReport.liveEventPulse?.postBaselineEventsCount > 0 && (
+                        <span className="cp-v9-pulse-pill">
+                          Live event synced
+                        </span>
+                      )}
                   </div>
                   <p className="cp-v7-hero-sub">
-                    {gateLabel} · {activeReport.recommendation}
+                    {gateLabel} · {heroRecommendation}
                   </p>
+                  {(activeReport.checkpointAt || activeReport.checkedAt) && (
+                    <div className="cp-v7-meta-line">
+                      {activeReport.checkpointAt && (
+                        <span title={formatTimestamp(activeReport.checkpointAt)}>
+                          Locked {formatRelativeTime(activeReport.checkpointAt)} ({formatTimestamp(activeReport.checkpointAt)})
+                        </span>
+                      )}
+                      {activeReport.checkedAt && (
+                        <span title={formatTimestamp(activeReport.checkedAt)}>
+                          {activeReport.checkpointAt ? '· ' : ''}Checked {formatRelativeTime(activeReport.checkedAt)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1276,14 +1481,16 @@ export default function App({
                     >
                       {busyAction === 'recheck' || busyAction === 'loading' ? 'Checking…' : 'Re-check'}
                     </button>
-                    <button
-                      type="button"
-                      className="cp-btn"
-                      disabled={isBusy}
-                      onClick={() => setConfirmMode(confirmMode === 'replace' ? null : 'replace')}
-                    >
-                      Replace checkpoint
-                    </button>
+                    {hasBaseline && (
+                      <button
+                        type="button"
+                        className="cp-btn"
+                        disabled={isBusy}
+                        onClick={() => setConfirmMode(confirmMode === 'replace' ? null : 'replace')}
+                      >
+                        Replace checkpoint
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -1371,9 +1578,11 @@ export default function App({
                       <div
                         className={
                           merkleCheckResult
-                            ? merkleCheckResult.ok
+                            ? !merkleCheckResult.ok
+                              ? 'cp-v9-verify-bar cp-v9-verify-fail'
+                              : merkleCheckResult.gateFresh
                               ? 'cp-v9-verify-bar cp-v9-verify-ok'
-                              : 'cp-v9-verify-bar cp-v9-verify-fail'
+                              : 'cp-v9-verify-bar cp-v9-verify-warn'
                             : 'cp-v9-verify-bar'
                         }
                       >

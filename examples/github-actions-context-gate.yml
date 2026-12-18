@@ -1,5 +1,6 @@
 # GitHub Actions Gate: Verify Context Checkpoint SHA-256 Merkle Receipt on Pull Requests
-# Zero Atlassian credentials required in GitHub Secrets — 100% offline cryptographic verification.
+# Zero Atlassian credentials required in GitHub Secrets — 100% offline cryptographic verification,
+# bound to the exact Jira issue key in the PR title or branch name to prevent cross-issue replay.
 name: Context Checkpoint Verification Gate
 
 on:
@@ -14,8 +15,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Verify PR Merkle Receipt (Freshness <= 4 hours)
+      - name: Verify PR Merkle Receipt (Bound to Jira Issue Key & Freshness <= 4 hours)
         env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BRANCH: ${{ github.head_ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          printf "%s" "$PR_BODY" | node cli/verify-receipt.mjs --max-age-minutes 240
+          ISSUE_KEY=$(printf "%s %s" "$PR_TITLE" "$PR_BRANCH" | grep -Eo '[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}' | head -n 1 || true)
+          if [ -z "$ISSUE_KEY" ]; then
+            echo "[Context Checkpoint CI Gate FAILED] MISSING_ISSUE_KEY: PR title or branch must include a Jira issue key (e.g. PROJ-123)." >&2
+            exit 1
+          fi
+          printf "%s" "$PR_BODY" > .pr-body.md
+          node cli/verify-receipt.mjs --file .pr-body.md --issue "$ISSUE_KEY" --max-age-minutes 240

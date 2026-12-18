@@ -1,11 +1,11 @@
-// Synthetic, explicitly badged 30-second Judge Interactive Walkthrough fixtures (`v9.0`).
+// Synthetic, explicitly badged 30-second Judge Interactive Walkthrough fixtures.
 // Allows a Codegeist judge testing on a brand-new, empty Jira developer site (with zero linked
 // Confluence pages or blocking issues) to interactively test the full cross-product lifecycle:
 //   Step 1 (`locked`)  : Fresh SHA-256 Merkle baseline across Jira + Blocker + Confluence PRD v3
 //   Step 2 (`drifted`) : Mid-sprint Confluence v3 -> v4 AST edit + reopened blocker -> Gate Blocked + Recovery Delta
 //   Step 3 (`revoked`) : 403 permission revocation -> Fail-Closed `CANNOT_VERIFY` with zero metadata leakage
 // Zero Jira/Confluence writes are performed. Real cryptographic SHA-256 Merkle envelopes are computed.
-import { sha256HexBrowser } from './merkleVerifierBrowser.js';
+import { computeClaimCommitmentBrowser, sha256HexBrowser } from './merkleVerifierBrowser.js';
 
 function buildRealBrowserEnvelope({ issueKey, slot, status, checkpointAt, checkedAt, leaves, baselineLeaves }) {
   function buildTree(strs) {
@@ -50,6 +50,16 @@ function buildRealBrowserEnvelope({ issueKey, slot, status, checkpointAt, checke
     checkedAt,
     baselineMerkleRoot: baseTree.root,
     liveMerkleRoot: curTree.root,
+    claimCommitment: computeClaimCommitmentBrowser({
+      issueKey,
+      slot,
+      status,
+      checkpointAt,
+      checkedAt,
+      baselineMerkleRoot: baseTree.root,
+      liveMerkleRoot: curTree.root,
+      leaves,
+    }),
     leaves,
     proofs: curTree.proofs,
   };
@@ -70,7 +80,7 @@ function buildRealBrowserEnvelope({ issueKey, slot, status, checkpointAt, checke
       `| **Live Verified Merkle Root** | \`${curTree.root}\` |`,
       ``,
       `_Verify offline in CI: \`node cli/verify-receipt.mjs --file pr-body.md --issue ${issueKey}\`_`,
-      `<!-- context-checkpoint-receipt-v3: ${JSON.stringify(envelope)} -->`,
+      `<!-- context-checkpoint-receipt-v3: ${JSON.stringify(envelope).replace(/--/g, '\\u002d\\u002d')} -->`,
     ].join('\n'),
   };
 }
@@ -88,8 +98,9 @@ export function buildJudgeSandboxReport(step = 'drifted', hostIssueKey = 'CHK-2'
     `confluence:4227350:${sha256HexBrowser('prd')}:${sha256HexBrowser('v4')}:${sha256HexBrowser('current')}:${sha256HexBrowser('b4')}`,
   ];
 
-  const t0 = '2026-12-17T08:00:00.000Z';
-  const t1 = '2026-12-17T08:18:00.000Z';
+  const nowTs = Date.now();
+  const t0 = new Date(nowTs - 18 * 60_000).toISOString();
+  const t1 = new Date(nowTs).toISOString();
 
   if (step === 'revoked') {
     return {
@@ -181,8 +192,8 @@ export function buildJudgeSandboxReport(step = 'drifted', hostIssueKey = 'CHK-2'
           summary: 'Implement async CSV invoice export worker',
           statusName: 'In Progress',
           adfSections: [
-            { heading: 'Acceptance Criteria', level: 2 },
-            { heading: 'Webhook Payload Contract', level: 2 },
+            { ordinal: 0, headingText: 'Acceptance Criteria', level: 2, blockCount: 3 },
+            { ordinal: 1, headingText: 'Webhook Payload Contract', level: 2, blockCount: 2 },
           ],
           summaryChanged: false,
           descriptionChanged: false,
@@ -319,8 +330,8 @@ export function buildJudgeSandboxReport(step = 'drifted', hostIssueKey = 'CHK-2'
         summary: 'Implement async CSV invoice export worker',
         statusName: 'In Progress',
         adfSections: [
-          { heading: 'Acceptance Criteria', level: 2 },
-          { heading: 'Webhook Payload Contract', level: 2 },
+          { ordinal: 0, headingText: 'Acceptance Criteria', level: 2, blockCount: 3 },
+          { ordinal: 1, headingText: 'Webhook Payload Contract', level: 2, blockCount: 2 },
         ],
         summaryChanged: false,
         descriptionChanged: true,
