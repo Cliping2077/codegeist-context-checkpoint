@@ -1,0 +1,132 @@
+1
+00:00:00,200 --> 00:00:05,389
+What if the requirements change while
+you are approving them? Here on
+
+2
+00:00:05,389 --> 00:00:10,577
+Jira Cloud, we captured a team
+checkpoint, edited the title once, and
+
+3
+00:00:10,577 --> 00:00:12,833
+opened the replacement prompt.
+
+4
+00:00:13,433 --> 00:00:19,385
+Then we changed it again. Watch the red
+warning. The server refuses our
+
+5
+00:00:19,385 --> 00:00:24,667
+old confirmation. The previous team
+baseline is still in force.
+
+6
+00:00:25,267 --> 00:00:30,872
+We recheck and review the latest
+change. Only now can we replace the
+
+7
+00:00:30,872 --> 00:00:36,724
+baseline. A fresh check confirms the
+match. This is Context Checkpoint,
+
+8
+00:00:36,724 --> 00:00:40,433
+for teams handing Jira work to coding
+agents.
+
+9
+00:00:41,033 --> 00:00:46,661
+This is the original issue panel. A
+coding agent needs to know what the
+
+10
+00:00:46,661 --> 00:00:52,289
+engineer agreed to build. The
+checkpoint covers selected fields,
+direct
+
+11
+00:00:52,289 --> 00:00:57,995
+dependencies, and linked Confluence
+pages. We store hashes and metadata.
+
+12
+00:00:57,995 --> 00:01:01,800
+Private drafts are separate from team
+baselines.
+
+13
+00:01:02,400 --> 00:01:07,092
+Here a requirement changes, a blocker
+reopens, and the linked
+
+14
+00:01:07,092 --> 00:01:12,245
+specification moves to version four.
+The issue panel identifies the
+
+15
+00:01:12,245 --> 00:01:17,782
+differences. An engineer can copy a
+recovery brief instead of sending an
+
+16
+00:01:17,782 --> 00:01:20,167
+agent the entire project again.
+
+17
+00:01:20,767 --> 00:01:26,254
+With the validator installed, Jira
+blocks the transition. In the current
+
+18
+00:01:26,254 --> 00:01:31,666
+build the validator checks shared
+baselines. An individual draft cannot
+
+19
+00:01:31,666 --> 00:01:33,800
+grant permission to proceed.
+
+20
+00:01:34,400 --> 00:01:39,547
+Here is an actual local test of our
+Forge M C P handlers, using
+
+21
+00:01:39,547 --> 00:01:45,103
+simulated work items and pages. The
+first receipt matches. After the
+
+22
+00:01:45,103 --> 00:01:50,740
+page version changes, the same receipt
+fails the live comparison. The
+
+23
+00:01:50,740 --> 00:01:55,233
+coding agent cannot silently replace a
+team checkpoint.
+
+24
+00:01:55,833 --> 00:02:00,952
+Offline receipts are unsigned. A
+reviewer should verify the live
+
+25
+00:02:00,952 --> 00:02:06,470
+baseline. Our ninety six tests include
+permission loss and concurrent
+
+26
+00:02:06,470 --> 00:02:12,068
+edits. In Jira, try changing the issue
+while the confirmation is open.
+
+27
+00:02:12,068 --> 00:02:15,267
+You should see the old approval
+refused.

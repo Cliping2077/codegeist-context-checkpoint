@@ -184,7 +184,7 @@
     }
     .bento {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
       gap: 18px;
     }
     .card {
@@ -217,7 +217,7 @@
     }
     .showcase-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
       gap: 24px;
       margin-top: 32px;
     }
@@ -285,6 +285,16 @@
       color: var(--muted);
     }
     footer a { color: var(--brand); text-decoration: none; }
+  @media (max-width: 680px) {
+      .nav-inner {flex-wrap:wrap; gap:8px; padding:12px 16px}
+      .nav-links {gap:12px; flex-wrap:wrap; font-size:12px}
+      .hero {padding:54px 16px 36px}
+      .container {padding-inline:16px}
+      .cta-row {flex-wrap:wrap}
+      h1 {font-size:clamp(32px, 9vw, 46px)}
+      h2 {font-size:clamp(26px, 7vw, 36px)}
+      .shot-card, .card {min-width:0; overflow-wrap:anywhere}
+    }
   </style>
 </head>
 <body>
@@ -308,16 +318,16 @@
 
   <main>
     <section class="hero">
-      <div class="eyebrow">Atlassian Codegeist 2026 &middot; Runs on Atlassian</div>
+      <div class="eyebrow">Atlassian Codegeist 2026 &middot; Runs on Atlassian eligible</div>
       <h1>The ticket stayed the same.<br/>The spec changed.</h1>
       <p class="lead">
         Find out what changed while your coding agent was working.
         Review linked Jira and Confluence changes and stop a workflow transition when shared requirements need attention.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://youtu.be/uN-Xsm7IQbI">Watch 2m19s Launch Film</a>
+        <a class="btn btn-primary" href="https://youtu.be/4NQLQNiOCpY">Watch the 2m16s Jira demo</a>
         <a class="btn btn-secondary" href="https://github.com/Cliping2077/codegeist-context-checkpoint">View Source on GitHub</a>
-        <a class="btn btn-secondary" href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/DEVPOST_SUBMISSION_READY.md">Judge Install &amp; Walkthrough</a>
+        <a class="btn btn-secondary" href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/INSTALL.md">Judge Install &amp; Walkthrough</a>
       </div>
 
       <div class="metrics">
@@ -327,11 +337,11 @@
         </div>
         <div class="metric">
           <div class="metric-val">Zero Egress</div>
-          <div class="metric-lbl">100% Forge native &middot; Strict <code>asUser()</code> &middot; Zero stored prose</div>
+          <div class="metric-lbl">Forge-hosted computation &middot; No saved issue descriptions</div>
         </div>
         <div class="metric">
           <div class="metric-val">96 / 96</div>
-          <div class="metric-lbl">Automated unit, multiplayer ACL, AST, CSP &amp; red-team security tests</div>
+          <div class="metric-lbl">Automated tests including access loss, linked pages and concurrent edits</div>
         </div>
         <div class="metric">
           <div class="metric-val">36 / 36</div>
@@ -342,8 +352,20 @@
 
     <section class="code-section" id="showcase">
       <div class="container">
-        <h2>Designed for humans. Proven by cryptography.</h2>
-        <p class="section-sub">High-contrast Atlassian Forge panels, floating Confluence Spec Lock popups, live workflow enforcement, and native Obsidian dark mode.</p>
+        <h2>What if the issue changes during review?</h2>
+        <p class="section-sub">A Jira Cloud test with a shared checkpoint. The reviewer saw one change. A second edit arrived before confirmation.</p>
+        <div class="showcase-grid">
+          <div class="shot-card">
+            <img src="assets/team-stale.jpg" alt="Requirements changed since your review. Recheck and confirm again." />
+            <div class="shot-cap"><strong>The old confirmation fails.</strong> The team checkpoint keeps its original capture time.</div>
+          </div>
+          <div class="shot-card">
+            <img src="assets/team-verified.jpg" alt="A recheck matches the new shared checkpoint" />
+            <div class="shot-cap"><strong>The new review succeeds.</strong> After reviewing and accepting the latest version, a fresh check finds a match.</div>
+          </div>
+        </div>
+        <h2 style="margin-top:48px">Earlier interface and workflow examples</h2>
+        <p class="section-sub">The current Confluence byline checks access when opened. Workflow validation covers shared checkpoints only.</p>
         <div class="showcase-grid">
           <div class="shot-card">
             <img src="assets/jira-cockpit-drift-v8.png" alt="Context Checkpoint Jira Issue Cockpit showing 3-way drift and Copy Recovery Delta" />
@@ -351,11 +373,11 @@
           </div>
           <div class="shot-card">
             <img src="assets/confluence-spec-lock-v8.png" alt="Bidirectional Confluence Spec Lock Radar showing Blast-Radius Alert" />
-            <div class="shot-cap"><strong>Confluence Spec Lock Radar</strong> &middot; Live Blast-Radius Alert warning PMs which Jira coding agents and workflow gates are impacted by spec edits.</div>
+            <div class="shot-cap"><strong>Confluence Spec Lock Radar</strong> &middot; Earlier byline display. Open the current byline to check which linked work you can access.</div>
           </div>
           <div class="shot-card">
             <img src="assets/live-jira-workflow-gate.png" alt="Live Atlassian Cloud Jira physically blocking CHK-2 transition on Confluence drift" />
-            <div class="shot-cap"><strong>Hard Workflow Enforcement</strong> &middot; Live Jira Cloud physically blocking a drifted transition with a cryptographic <code>CCP-V3</code> receipt (zero write scopes).</div>
+            <div class="shot-cap"><strong>Hard Workflow Enforcement</strong> &middot; A configured validator stops a Jira transition when the shared requirements need review.</div>
           </div>
           <div class="shot-card">
             <img src="assets/project-drift-radar-dark-v8.png" alt="Dark Mode Project Context Drift Radar with fail-closed security" />
@@ -363,7 +385,7 @@
           </div>
           <div class="shot-card">
             <img src="assets/05_v9_judge_30s_interactive_sandbox.png" alt="30s Empty-Site Judge Interactive Walkthrough and Zero-Click Live Event Sync" />
-            <div class="shot-cap"><strong>30s Interactive Judge Sandbox &amp; Live Event Sync</strong> &middot; Test cross-product Confluence v3 &rarr; v4 drift, blocker regression, and 403 Fail-Closed holds on any empty Jira site with zero writes.</div>
+            <div class="shot-cap"><strong>30s Interactive Judge Sandbox &amp; Live Event Sync</strong> &middot; Test cross-product Confluence v3 &rarr; v4 drift, blocker regression, and 403 Fail-Closed holds from a test issue without modifying Jira.</div>
           </div>
           <div class="shot-card">
             <img src="assets/06_v9_merkle_tamper_proof.png" alt="In-Browser FIPS 180-4 SHA-256 1-Byte Tamper Attack Simulator" />
@@ -376,7 +398,7 @@
     <section class="band" id="modules">
       <div class="container">
         <h2>Engineered for Atlassian&rsquo;s System of Work.</h2>
-        <p class="section-sub">Eight native Forge module surfaces sharing a zero-plaintext team &amp; personal SHA-256 state architecture&mdash;with zero write scopes and zero LLM hallucination.</p>
+        <p class="section-sub">The issue panel, validator and agent tools share one comparison engine. Forge stores hashes and metadata. Live excerpts use current permissions.</p>
         <div class="bento">
           <div class="card">
             <span class="tag">jira:issuePanel</span>
@@ -386,17 +408,17 @@
           <div class="card">
             <span class="tag">confluence:contentBylineItem</span>
             <h3>Bidirectional Confluence Spec Lock</h3>
-            <p>Displays active Jira coding-agent locks directly beneath the Confluence page title. Publishing a spec edit flips the byline live to warn PMs which downstream Jira gates are now held.</p>
+            <p>Open the Confluence byline to check linked shared work visible to you. Recheck Jira after a page edit to see the affected handoff.</p>
           </div>
           <div class="card">
             <span class="tag">jira:workflowValidator</span>
             <h3>Native Jira Workflow Drift Gate</h3>
-            <p>Attaches to any Jira workflow transition with zero write scopes. Physically blocks moving work items whose connected Jira or Confluence context drifted or failed closed.</p>
+            <p>Add the validator to a test transition. A personal draft cannot authorize a transition. Jira checks every active shared slot.</p>
           </div>
           <div class="card">
             <span class="tag">rovo:mcp + rovo:skill + rovo:agent</span>
             <h3>5-Tool MCP, Context Sentinel &amp; SKILL.md</h3>
-            <p>5 deterministic Atlassian MCP v2 tools (including 1-roundtrip Recovery Delta &amp; live PR receipt verification) paired with a native Forge Rovo Skill and assignable Context Sentinel agent.</p>
+            <p>5 deterministic Atlassian MCP v2 tools (including 1-roundtrip Recovery Delta &amp; live PR receipt verification) paired with a native Forge Rovo Skill and Context Sentinel agent.</p>
           </div>
           <div class="card">
             <span class="tag">trigger + jira:projectPage</span>
@@ -405,7 +427,7 @@
           </div>
           <div class="card">
             <span class="tag">cli/verify-receipt.mjs</span>
-            <h3>Zero-Dependency Offline CI Merkle Gate</h3>
+            <h3>Offline receipt checks</h3>
             <p>Verifies embedded <code>ccp-receipt-v3</code> SHA-256 Merkle inclusion proofs in GitHub Actions or Bitbucket Pipelines completely offline&mdash;zero Jira credentials required in CI.</p>
           </div>
         </div>
@@ -415,38 +437,16 @@
     <section class="code-section" id="cli">
       <div class="container">
         <h2>Which changes can a timestamp miss?</h2>
-        <p class="section-sub">Zero runtime LLM hallucination, zero cached confidential text, and physical enforcement from Jira to Git CI.</p>
-        <table class="cmp-table">
-          <thead>
-            <tr>
-              <th>Dimension</th>
-              <th>LLM-Prompt Drift Checkers</th>
-              <th>Context Checkpoint</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Verification Engine</td>
-              <td>Probabilistic LLM summaries (costly, non-deterministic)</td>
-              <td class="win">Deterministic SHA-256 ADF AST + Binary Merkle Tree (0 runtime LLM calls)</td>
-            </tr>
-            <tr>
-              <td>Data Privacy in Forge KVS</td>
-              <td>Caches confidential Jira/Confluence text</td>
-              <td class="win">Zero confidential prose stored &middot; Owner-hashed SHA-256 digests only</td>
-            </tr>
-            <tr>
-              <td>Revoked Permissions (403/404)</td>
-              <td>Silent skip or false green</td>
-              <td class="win">Proven fail-closed CANNOT_VERIFY (12/12, 0 unsafe greens, 0 ID leaks)</td>
-            </tr>
-            <tr>
-              <td>Enforcement &amp; CI Proof</td>
-              <td>Passive UI badge or chat tip</td>
-              <td class="win">Hard Jira Workflow Validator (0 write scopes) + Offline CI Merkle CLI (0 Jira tokens)</td>
-            </tr>
-          </tbody>
-        </table>
+        <p class="section-sub">36 synthetic scenarios include 12 with insufficient evidence. The results describe these fixtures only.</p>
+        <div style="overflow-x:auto"><table class="cmp-table" id="fixture-comparison">
+            <thead><tr><th>Method</th><th>Exact results out of 36</th><th>Insufficient evidence detected out of 12</th></tr></thead>
+            <tbody>
+              <tr><td>Initial snapshot only</td><td>12</td><td>0</td></tr>
+              <tr><td>Jira update timestamp</td><td>16</td><td>1</td></tr>
+              <tr><td>Context Checkpoint</td><td class="win">36</td><td class="win">12</td></tr>
+            </tbody>
+          </table></div>
+          <p><a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/TEST_REPORT.md">Inspect the test report and reproduce the comparison</a></p>
       </div>
     </section>
 
@@ -457,11 +457,11 @@
         <pre><span class="c-muted"># 1. Connect Claude Code / Cursor to Atlassian MCP v2</span>
 <span class="c-blue">$ claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp</span>
 
-<span class="c-muted"># 2. Issue-bound offline CI Merkle verification blocks drifted or replayed PRs (Exit 1)</span>
+<span class="c-muted"># 2. Offline validation rejects a receipt that reports drift (Exit 1)</span>
 <span class="c-blue">$ node cli/verify-receipt.mjs --file pr_drifted.md --issue CHK-2</span>
 <span class="c-red">[Context Checkpoint CI Gate FAILED] CONTEXT_NOT_FRESH: Receipt status is "REVIEW_REQUIRED"</span>
 
-<span class="c-muted"># 3. Passes cleanly once agent reconciles delta &amp; refreshes baseline (Exit 0)</span>
+<span class="c-muted"># 3. Check the new receipt after a human reviews the current baseline (Exit 0)</span>
 <span class="c-blue">$ node cli/verify-receipt.mjs --file pr_fresh.md --issue CHK-2</span>
 <span class="c-green">[Context Checkpoint CI Gate PASSED] CHK-2 (slot=coding-agent) &middot; Receipt CCP-V3-BCF109A8A3D6 &middot; 3 Merkle leaves verified.</span></pre>
       </div>
@@ -469,7 +469,7 @@
   </main>
 
   <footer>
-    Built 100% on Atlassian Forge by <strong>Second Nature Systems</strong> &middot; MIT Licensed &middot;
+    Built on Atlassian Forge for Codegeist 2026 &middot; MIT Licensed &middot;
     <a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/PRIVACY.md">Privacy Policy</a> &middot;
     <a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/SECURITY.md">Security Architecture</a>
   </footer>

@@ -6,13 +6,17 @@
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC?logo=atlassian&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-44546F)
 [![Product Site](https://img.shields.io/badge/Live_Product_Site-GitHub_Pages-111827)](https://cliping2077.github.io/codegeist-context-checkpoint/)
-[![Watch Demo](https://img.shields.io/badge/Demo_Video-YouTube_1080p_(2m19s)-FF0000?logo=youtube&logoColor=white)](https://youtu.be/uN-Xsm7IQbI)
+[![Watch Demo](https://img.shields.io/badge/Demo_Video-YouTube_1080p_(2m16s)-FF0000?logo=youtube&logoColor=white)](https://youtu.be/4NQLQNiOCpY)
 
 **The ticket stayed the same. The spec changed. Should the agent still ship?**
 
 Capture what a coding agent was asked to build. Check again before handoff to see which requirements, dependencies or linked Confluence pages changed. A Jira workflow validator can stop a transition when a shared baseline needs review.
 
 **Try it in under a minute.** Open a Jira issue, open Context Checkpoint and launch the sample tour. Switch back to the live issue to capture the `coding-agent` slot. Change the description, refresh and inspect the recovery delta. [Installation and test steps](docs/INSTALL.md)
+
+### Replay the MCP sequence locally
+
+From a fresh checkout with Node 24, run `node examples/replay.mjs`. It needs no account or network access. The [example](examples/replay.mjs) calls the same handlers as the Forge app, with simulated storage, Jira and Confluence. Only the page version changes. The original receipt goes from `LIVE_BASELINE_MATCHED` to `STALE_AGAINST_LIVE_GRAPH`. The attempt to replace a team capture returns `PANEL_REVIEW_REQUIRED`. This is a contract check. Live client setup is in the [test guide](docs/INSTALL.md).
 
 ### What the result covers
 
@@ -22,7 +26,17 @@ Capture what a coding agent was asked to build. Check again before handoff to se
 - Receipts are unsigned. The CLI checks internal consistency, issue binding and age. Anyone can assemble a consistent document. Use `verify-handoff-receipt` against the live stored baseline for the named slot. The synthetic tour exports a different schema.
 - Checks compare the captured and current states. A dependency that changes and then returns to its starting state can be missed. The new dependency encoding includes link direction. Review older captures with links before relying on them.
 
-The video and earlier screenshots document the initial release. Current permissions and receipt behavior are described above.
+### What if the issue changes during approval?
+
+We opened a replacement prompt on a Jira Cloud development installation and edited the same test item a second time. The server rejected the old confirmation. The prior team checkpoint stayed in place. After reviewing the new state we could replace it and recheck successfully. [Reproduce the race](docs/INSTALL.md) · [Video evidence by segment](docs/DEMO_VIDEO_SCRIPT.md)
+
+| Open review | Second edit, stale confirmation | Fresh review accepted |
+|---|---|---|
+| ![Review open](docs/assets/team-review.jpg) | ![Server rejects stale confirmation](docs/assets/team-stale.jpg) | ![New team capture rechecked](docs/assets/team-verified.jpg) |
+
+### Earlier interface and workflow examples
+
+The Confluence byline now opens a permission-checked view. The workflow validator uses shared slots only. The tour requires an issue to open the panel.
 
 ![Context Checkpoint — Jira Issue Cockpit with 3-Way Drift & One-Click Copy Recovery Delta](docs/assets/jira-cockpit-drift-v8.png)
 
@@ -30,7 +44,7 @@ The video and earlier screenshots document the initial release. Current permissi
 |---|---|
 | ![Confluence Spec Lock Radar](docs/assets/confluence-spec-lock-v8.png) | ![Live Jira Cloud Workflow Gate Block](docs/assets/live-jira-workflow-gate.png) |
 
-| Empty-Site 30s Judge Interactive Flight-Test & Live Event Sync | In-Browser FIPS 180-4 SHA-256 1-Byte Tamper Attack Blocked |
+| Synthetic tour from a Jira issue | In-Browser FIPS 180-4 SHA-256 1-Byte Tamper Attack Blocked |
 |---|---|
 | ![30s Judge Sandbox & Live Event Sync](docs/assets/05_v9_judge_30s_interactive_sandbox.png) | ![In-Browser Merkle Tamper Proof](docs/assets/06_v9_merkle_tamper_proof.png) |
 
@@ -60,7 +74,7 @@ flowchart LR
 
   subgraph DevWorkflow["Coding Agents & Git / CI Pipelines"]
     IDE["Claude Code / Cursor / Codex / Rovo Studio (mcp.atlassian.com/v2/mcp)"]
-    CI["cli/verify-receipt.mjs (Issue-Bound Offline Merkle Proof CI Gate)"]
+    CI["cli/verify-receipt.mjs (Issue-Bound Offline unsigned receipt check)"]
   end
 
   J --> Core
@@ -87,7 +101,7 @@ flowchart LR
 | `confluence:contentBylineItem` | `context-checkpoint-confluence-byline` | Opens a permission-checked list of linked shared baselines. |
 | `jira:workflowValidator` | `context-checkpoint-workflow-gate` | **Native Jira Workflow Transition Gate** (`company-managed` & `team-managed`) evaluating all active locks on the work item in a single deduplicated `asUser()` graph read and blocking transitions on `REVIEW_REQUIRED`, `CANNOT_VERIFY`, or `NO_CHECKPOINT` — while allowing forward inbound blocker completion (`In Progress -> Done`) |
 | `trigger` | `context-checkpoint-event-pulse` | **Event hints** (`avi:jira:updated:issue` & `avi:confluence:updated:page`) recording monotonic SHA-256 keyed numeric mutation pulses in Forge KVS with **zero `asApp()` calls and zero plaintext**, paired with **Zero-Click Tab-Focus Auto-Sync** across all 3 UIs |
-| `rovo:mcp` | `context-checkpoint-mcp` | **5-Tool  Atlassian MCP v2 Server** (`capture-context-checkpoint`, `check-context-checkpoint` with **1-roundtrip `recoveryDeltaBrief` & `driftedLiveContext`**, `list-project-checkpoints`, `get-handoff-receipt`, and **`verify-handoff-receipt`** cross-teammate cryptographic + live-graph PR verifier) |
+| `rovo:mcp` | `context-checkpoint-mcp` | **5-Tool  Atlassian MCP v2 Server** (`capture-context-checkpoint`, `check-context-checkpoint` with **1-roundtrip `recoveryDeltaBrief` & `driftedLiveContext`**, `list-project-checkpoints`, `get-handoff-receipt`, and **`verify-handoff-receipt`** live comparison against a stored baseline) |
 | `rovo:skill` | `context-checkpoint-skill` | Dual-use **Agent Skill (`skills/context-checkpoint/SKILL.md`)** deployed natively into Rovo AND ready to drop directly into Claude Code (`examples/CLAUDE.md`), Cursor (`.cursor/rules/context-checkpoint.mdc`), Codex, or Antigravity |
 | `rovo:agent` | `context-checkpoint-sentinel` | Native **Context Sentinel** Rovo Agent inside Jira & Rovo Chat (and assignable to Jira work items via Atlassian Studio *Work items* surface) |
 
