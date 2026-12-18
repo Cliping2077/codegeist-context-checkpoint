@@ -60,6 +60,12 @@ export function createWorkflowValidatorHandler(service = createCheckpointService
       };
     }
 
+    // REST still reflects the persisted issue while a transition is being validated.
+    const pending = payload?.modifiedFields;
+    if (pending != null && (typeof pending !== 'object' || Array.isArray(pending) ||
+        Object.keys(pending).some(k => /^(summary|description|parent|issuelinks?|subtasks?)$/i.test(k)))) {
+      return {result:false,errorMessage:'Context Checkpoint [REVIEW_REQUIRED] Save requirement changes separately, then check the saved issue before transitioning.'};
+    }
     const outcome = await service.validateWorkflowTransition({
       principal: trusted.principal,
       trustedAnchorId: trusted.trustedAnchorId,

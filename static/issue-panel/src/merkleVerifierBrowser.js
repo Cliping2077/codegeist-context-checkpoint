@@ -230,7 +230,7 @@ export function verifyReceiptInBrowser(prReceiptMarkdown, { simulateTamper = fal
   } catch {
     return { ok: false, code: 'MALFORMED_JSON', detail: 'Malformed receipt JSON.' };
   }
-  if (!env || env.schema !== 'ccp-receipt-v3') {
+  if (!env || !['ccp-receipt-v3','ccp-sample-v1'].includes(env.schema)) {
     return { ok: false, code: 'UNSUPPORTED_SCHEMA', detail: 'Unsupported receipt schema version.' };
   }
   if (
@@ -331,6 +331,10 @@ export function verifyReceiptInBrowser(prReceiptMarkdown, { simulateTamper = fal
     };
   }
 
+  const age = Date.now() - Date.parse(env.checkedAt);
+  if (!Number.isFinite(age) || age < -300000 || age > 14400000) {
+    return {ok:false,code:'INVALID_AGE', detail:'Check the receipt time. Recheck live data.'};
+  }
   const gateFresh = env.status === 'UNCHANGED' && env.baselineMerkleRoot === env.liveMerkleRoot;
   return {
     ok: true,

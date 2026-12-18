@@ -138,7 +138,7 @@ test('v5.0 Bidirectional Confluence Reverse-Impact Index maintains zero plaintex
   const kvs = createMemoryKvs();
   const store = createCheckpointStore({ kvsClient: kvs });
   const { state, jiraAdapter } = makeBidirectionalJiraEnv();
-  const service = createCheckpointService({ store, jiraAdapter });
+  const service = createCheckpointService({ permissionFor: async () => ({edit:true}), store, jiraAdapter });
   const handlers = createConfluenceHandlers(service);
 
   const cloudId = '0d6e5aa0-5634-446c-9bb7-d368206a8d6c';
@@ -153,7 +153,7 @@ test('v5.0 Bidirectional Confluence Reverse-Impact Index maintains zero plaintex
       installContext: `ari:cloud:confluence::site/${cloudId}`,
     }
   );
-  assert.match(emptyDyn.title, /0 Locks/);
+  assert.equal(emptyDyn.title, 'Context Checkpoint');
 
   // 1. Capture Jira checkpoint linking Confluence page 4227350 (v1)
   const cap = await service.captureCheckpoint({
@@ -179,7 +179,7 @@ test('v5.0 Bidirectional Confluence Reverse-Impact Index maintains zero plaintex
       installContext: `ari:cloud:confluence::site/${cloudId}`,
     }
   );
-  assert.equal(freshDyn.title, 'Context Checkpoint · 1 Agent Lock');
+  assert.equal(freshDyn.title, 'Context Checkpoint');
 
   // 3. PM edits Confluence PRD section "Webhook Retry Policy" & publishes v2 -> Byline flips to Drift Alert!
   state.confVersion = 2;
@@ -193,7 +193,7 @@ test('v5.0 Bidirectional Confluence Reverse-Impact Index maintains zero plaintex
       installContext: `ari:cloud:confluence::site/${cloudId}`,
     }
   );
-  assert.equal(driftDyn.title, 'Context Checkpoint · 1 Lock (1 Drift!)');
+  assert.equal(driftDyn.title, 'Context Checkpoint');
 
   const impact = await handlers.getPageImpact({
     context: {
@@ -220,10 +220,7 @@ test('v5.0 Bidirectional Confluence Reverse-Impact Index maintains zero plaintex
       extension: { content: { id: '4227350' } },
     },
   });
-  assert.equal(failClosed.summary.cannotVerifyCount, 1);
-  assert.equal(failClosed.items[0].issueKey, null);
-  assert.equal(failClosed.items[0].status, STATES.UNKNOWN);
-  assert.match(failClosed.items[0].summary, /Restricted Jira work item/);
+  assert.deepEqual(failClosed.items, []);
 
   // 5. Delete Jira checkpoint -> reverse Confluence index automatically cleaned up
   state.jiraReadable = true;
@@ -413,7 +410,7 @@ test('v6.0 Upgraded Apple/Linear App.jsx renders Copy Recovery Delta on drift, h
     })
   );
   assert.match(html, /Copy Recovery Delta/);
-  assert.match(html, /Workflow Gate: Blocked/);
+  assert.match(html, /Review this slot/);
   assert.equal(html.includes('SHA-256: abcdef123456'), false, 'Raw hashes must be hidden by default for clean UI');
   assert.equal(html.includes('style='), false, 'App.jsx must maintain strict CSP zero inline style=');
 });

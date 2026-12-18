@@ -216,7 +216,7 @@ function setupHarness(initialIso = '2026-12-14T02:00:00.000Z') {
     timeoutMs: 1000,
     concurrency: 3,
   });
-  const service = createCheckpointService({
+  const service = createCheckpointService({ permissionFor: async () => ({edit:true}),
     store,
     jiraAdapter,
     now: () => new Date(clockMs),

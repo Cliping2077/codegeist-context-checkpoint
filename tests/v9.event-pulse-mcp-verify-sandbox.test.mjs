@@ -31,7 +31,7 @@ function createInspectableMemoryKvs() {
 }
 
 function makeLiveHarness() {
-  let clockMs = Date.parse('2026-12-17T08:00:00.000Z');
+  let clockMs = Date.now() - 60000;
   const state = {
     summary: 'Implement async CSV invoice export worker',
     description: '## Acceptance Criteria\n- [ ] Emit webhook within 15s\n',
@@ -129,7 +129,7 @@ function makeLiveHarness() {
 
   const kvs = createInspectableMemoryKvs();
   const store = createCheckpointStore({ kvsClient: kvs, now: () => clockMs });
-  const service = createCheckpointService({
+  const service = createCheckpointService({ permissionFor: async () => ({edit:true}),
     store,
     jiraAdapter,
     now: () => new Date(clockMs),
@@ -168,7 +168,7 @@ test('v9.0 Zero-Trust Forge Event Trigger records SHA-256 pulses with zero plain
   );
   assert.equal(cap.ok, true);
   assert.equal(cap.status, 'UNCHANGED');
-  assert.equal(cap.workflowGateVerdict, 'ALLOW_TRANSITION');
+  assert.equal(cap.workflowGateVerdict, 'NOT_EVALUATED');
 
   // 2. Advance clock & fire real Confluence + Jira product trigger payloads
   const tEvent = h.advanceClock(60_000);
@@ -219,7 +219,7 @@ test('v9.0 Zero-Trust Forge Event Trigger records SHA-256 pulses with zero plain
     CALLER_CTX
   );
   assert.equal(chk.status, 'REVIEW_REQUIRED');
-  assert.equal(chk.workflowGateVerdict, 'BLOCK_TRANSITION');
+  assert.equal(chk.workflowGateVerdict, 'NOT_EVALUATED');
   assert.equal(chk.liveEventPulse?.postBaselineEventsCount, 2);
   assert.equal(chk.liveEventPulse?.confluenceTriggered, true);
   assert.equal(chk.liveEventPulse?.jiraTriggered, true);
@@ -244,18 +244,18 @@ test('v9.0 5th MCP Tool (verify-handoff-receipt) passes authentic fresh receipts
   assert.equal(rec.ok, true);
   assert.ok(rec.prVerificationReceiptMarkdown.includes('context-checkpoint-receipt-v3'));
 
-  // 1. Authentic & fresh -> VERIFIED_FRESH_AND_AUTHENTIC
+  // 1. Authentic & fresh -> LIVE_BASELINE_MATCHED
   const validVerify = await h.mcp.verifyHandoffReceipt(
     {
       issueKey: 'CHK-2',
       slot: 'pre-pr',
       receiptMarkdown: rec.prVerificationReceiptMarkdown,
-      maxAgeMinutes: 999999,
+      maxAgeMinutes: 240,
     },
     CALLER_CTX
   );
   assert.equal(validVerify.verified, true);
-  assert.equal(validVerify.verdict, 'VERIFIED_FRESH_AND_AUTHENTIC');
+  assert.equal(validVerify.verdict, 'LIVE_BASELINE_MATCHED');
 
   // 2. Cross-issue replay attack -> CRYPTOGRAPHIC_REJECT (ISSUE_KEY_MISMATCH)
   const replayVerify = await h.mcp.verifyHandoffReceipt(
@@ -263,7 +263,7 @@ test('v9.0 5th MCP Tool (verify-handoff-receipt) passes authentic fresh receipts
       issueKey: 'CHK-99',
       slot: 'pre-pr',
       receiptMarkdown: rec.prVerificationReceiptMarkdown,
-      maxAgeMinutes: 999999,
+      maxAgeMinutes: 240,
     },
     CALLER_CTX
   );
@@ -278,7 +278,7 @@ test('v9.0 5th MCP Tool (verify-handoff-receipt) passes authentic fresh receipts
       issueKey: 'CHK-2',
       slot: 'pre-pr',
       receiptMarkdown: tamperedMd,
-      maxAgeMinutes: 999999,
+      maxAgeMinutes: 240,
     },
     CALLER_CTX
   );
@@ -294,7 +294,7 @@ test('v9.0 5th MCP Tool (verify-handoff-receipt) passes authentic fresh receipts
       issueKey: 'CHK-2',
       slot: 'pre-pr',
       receiptMarkdown: rec.prVerificationReceiptMarkdown,
-      maxAgeMinutes: 999999,
+      maxAgeMinutes: 240,
     },
     CALLER_CTX
   );
@@ -346,7 +346,8 @@ test('v9.0 CLI argument parser & Browser FIPS 180-4 SHA-256 + 30s Judge Sandbox 
     expectedSlot: 'coding-agent',
     maxAgeMinutes: 0,
   });
-  assert.equal(cliOk.ok, true);
+  assert.equal(cliOk.ok, false);
+  assert.equal(cliOk.code,'UNSUPPORTED_SCHEMA');
 
   const browserTamper = verifyReceiptInBrowser(lockedSandbox.artifacts.prReceipt, {
     simulateTamper: true,

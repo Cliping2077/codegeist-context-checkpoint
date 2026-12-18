@@ -10,6 +10,6 @@ Whenever working on a task associated with a Jira issue key (e.g., `PROJ-123` or
 
 1. **Task Start (`T0`)**: Call `capture-context-checkpoint` (`issueKey`, `slot: "coding-agent"`, `confirmReplace: false`) before modifying repository files.
 2. **Pre-Commit / Pre-PR (`T1`)**: Call `check-context-checkpoint` (`issueKey`, `slot: "coding-agent"`).
-   - If `status === "REVIEW_REQUIRED"`, **halt immediately** and read the inline `recoveryDeltaBrief` and `driftedLiveContext` returned in the tool response to inspect mutated Jira ADF sections, blocker regressions, or Confluence spec versions (`vN -> vM`). Never pass `confirmReplace: true` without explicit user approval.
+   - If `status === "REVIEW_REQUIRED"`, **halt immediately** and read the inline `recoveryDeltaBrief` and `driftedLiveContext` returned in the tool response to inspect mutated Jira ADF sections, blocker regressions, or Confluence spec versions (`vN -> vM`). Shared replacements require the Jira issue panel.
    - If `status === "CANNOT_VERIFY"` or `status === "NO_CHECKPOINT"`, **fail closed** and ask the developer to confirm Jira/Confluence permissions or capture a baseline.
 3. **PR Evidence & Reviewer Check**: When `status === "UNCHANGED"`, call `get-handoff-receipt` (`issueKey`, `slot: "coding-agent"`) and embed the `ccp-receipt-v3` Markdown envelope in the Pull Request description (verifiable offline via `node cli/verify-receipt.mjs --file pr-body.md --issue PROJ-123` or live via `verify-handoff-receipt`).

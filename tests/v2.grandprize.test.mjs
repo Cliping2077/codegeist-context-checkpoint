@@ -223,7 +223,7 @@ function createFullStackCrossProductHarness() {
         title: 'Payment Export PRD',
         status: 'current',
         version: { number: 12 },
-        _links: { webui: '/spaces/ENG/pages/9001/Payment-PRD' },
+        body: {atlas_doc_format:{value:{type:'doc',version:1,content:[]}}}, _links: { webui: '/spaces/ENG/pages/9001/Payment-PRD' },
       },
     ],
     [
@@ -233,7 +233,7 @@ function createFullStackCrossProductHarness() {
         title: 'Security Redaction Specification',
         status: 'current',
         version: { number: 4 },
-        _links: { webui: '/spaces/ENG/pages/9002/Security-Spec' },
+        body: {atlas_doc_format:{value:{type:'doc',version:1,content:[]}}}, _links: { webui: '/spaces/ENG/pages/9002/Security-Spec' },
       },
     ],
   ]);
@@ -280,7 +280,7 @@ function createFullStackCrossProductHarness() {
   });
 
   const store = createCheckpointStore({ kvsClient });
-  const service = createCheckpointService({ store, jiraAdapter });
+  const service = createCheckpointService({ permissionFor: async () => ({edit:true}), store, jiraAdapter });
   const panelResolver = createResolverHandlers(service);
   const projectResolver = createProjectResolverHandlers(service);
   const mcpSuite = createMcpSuite(service);
@@ -404,7 +404,8 @@ test('v2 Project Drift Radar & Multi-Slot Cap: sweeps active project issues and 
     { projectKey: 'ENG' },
     ctx
   );
-  assert.equal(radarAfterRevoke.summary.cannotVerifyCount, 1);
+  assert.equal(radarAfterRevoke.summary.cannotVerifyCount, 0);
+  assert.ok(radarAfterRevoke.items.every(it=>it.issueKey));
   const serializedRadar = JSON.stringify(radarAfterRevoke);
   assert.ok(!serializedRadar.includes('ENG-5'), 'Must not leak revoked issueKey from Project Index');
   assert.ok(!serializedRadar.includes('Audit webhook signature'), 'Must not leak revoked summary');

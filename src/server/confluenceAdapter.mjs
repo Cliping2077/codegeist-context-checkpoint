@@ -254,7 +254,14 @@ export function createConfluenceAdapter({
         const pending = (async () => {
           const resp = await fetchPageSafe(pageId, true, reqTimeout);
           if (!resp.ok) return { ok: false, reasonCode: resp.reasonCode };
-          return parsePageMetadata(resp.data);
+          const parsed = parsePageMetadata(resp.data);
+          if (!parsed.ok) return parsed;
+          const doc = parsed.page.adfDoc;
+          if (String(parsed.page.id) !== String(pageId) || doc?.type !== 'doc' ||
+              doc.version !== 1 || !Array.isArray(doc.content)) {
+            return {ok:false,reasonCode:REASON_CODES.INCOMPLETE_CONTEXT};
+          }
+          return parsed;
         })().finally(() => {
           memoRecord.settled = true;
         });

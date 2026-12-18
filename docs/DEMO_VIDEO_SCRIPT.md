@@ -37,6 +37,6 @@ Shipped Video: **`2m19s` (`1920x1080 30fps`, Public HD)** — `https://youtu.be/
 - **Visual**:
   1. Attempt to transition drifted `CHK-2` in Jira Cloud -> physically blocked (`Transition failed · Context Checkpoint Gate [CCP-V3-...]`) with zero write scopes.
   2. Open **Context Drift Radar** (`jira:projectPage`, Dark Mode) -> click **Refresh all** & **Copy report**.
-  3. Run `node cli/verify-receipt.mjs --file pr-body.md --issue CHK-2` + in-browser 1-byte tamper rejection (`84/84` automated tests, `36/36` synthetic benchmark).
+  3. Run `node cli/verify-receipt.mjs --file pr-body.md --issue CHK-2` + in-browser 1-byte tamper rejection (`96/96` automated tests, `36/36` synthetic benchmark).
 - **Narration**:
   > *"Drifted transitions are physically blocked by our native Jira Workflow Validator, engineering leads sweep entire sprints in Context Drift Radar, and `cli/verify-receipt.mjs` blocks drifted, tampered, or replayed PRs 100% offline in CI. Context Checkpoint: build with verified context, ship with cryptographic proof."*

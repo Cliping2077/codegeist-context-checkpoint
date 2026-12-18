@@ -1,5 +1,8 @@
 # Security Architecture & Atlassian Marketplace Scope Justifications
 
+**Current release.** Shared capture needs Browse Projects and Edit Issues. Replacing or deleting a shared baseline also requires its creator or a project administrator in the issue panel. Older captures with dependencies may need review after direction-aware hashing. The byline checks access when expanded. Only the Jira validator evaluates the full set of team slots. A single-slot result leaves that decision open. Offline checks validate unsigned receipt structure and freshness. Use live MCP verification to compare against a stored baseline. Changes reverted before a recheck may go undetected.
+
+
 This dossier documents Context Checkpoint's zero-trust security controls and provides ready-to-submit **Atlassian Marketplace Privacy & Security scope justifications** for all 4 declared scopes (each exceeding Atlassian's 250-character minimum requirement).
 
 ---

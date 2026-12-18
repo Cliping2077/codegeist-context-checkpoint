@@ -41,7 +41,7 @@ function buildRealBrowserEnvelope({ issueKey, slot, status, checkpointAt, checke
   const baseTree = buildTree(baselineLeaves || leaves);
   const receiptId = `CCP-V3-${curTree.root.slice(0, 12).toUpperCase()}`;
   const envelope = {
-    schema: 'ccp-receipt-v3',
+    schema: 'ccp-sample-v1',
     issueKey,
     slot,
     status,
@@ -86,7 +86,7 @@ function buildRealBrowserEnvelope({ issueKey, slot, status, checkpointAt, checke
 }
 
 export function buildJudgeSandboxReport(step = 'drifted', hostIssueKey = 'CHK-2') {
-  const anchorKey = hostIssueKey || 'CHK-2';
+  const anchorKey = 'SAMPLE-2';
   const baseLeaves = [
     `anchor:20002:${sha256HexBrowser('s1')}:${sha256HexBrowser('d1')}:${sha256HexBrowser('dep1')}:none:none:${sha256HexBrowser('conf1')}`,
     `jira-dep:20001:${sha256HexBrowser('bs1')}:${sha256HexBrowser('bd1')}:${sha256HexBrowser('Done')}`,

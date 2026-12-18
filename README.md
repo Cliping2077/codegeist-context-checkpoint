@@ -1,6 +1,6 @@
 # Context Checkpoint — Codegeist 2026
 
-![Tests: 84/84 Passing](https://img.shields.io/badge/Tests-84%2F84_Passing-1F845A)
+![Tests: 96/96 Passing](https://img.shields.io/badge/Tests-96%2F96_Passing-1F845A)
 ![Benchmark: 36/36 Exact](https://img.shields.io/badge/Synthetic_Benchmark-36%2F36_Exact_Match-0C66E4)
 ![Forge Modules: 8 Native](https://img.shields.io/badge/Forge_Modules-8_Native_+_5_MCP_Tools-0052CC?logo=atlassian&logoColor=white)
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC?logo=atlassian&logoColor=white)
@@ -8,8 +8,21 @@
 [![Product Site](https://img.shields.io/badge/Live_Product_Site-GitHub_Pages-111827)](https://cliping2077.github.io/codegeist-context-checkpoint/)
 [![Watch Demo](https://img.shields.io/badge/Demo_Video-YouTube_1080p_(2m19s)-FF0000?logo=youtube&logoColor=white)](https://youtu.be/uN-Xsm7IQbI)
 
-> **Zero-trust, multiplayer cryptographic Jira ↔ Confluence drift guard for AI coding agents, workflow transitions, and offline CI pipelines.**  
-> **8 native Atlassian Forge module surfaces** (**`Runs on Atlassian`** eligible across `development` & `production`): Human-First Jira Issue Cockpit (`jira:issuePanel` with **30s Empty-Site Interactive Judge Tour** & **In-Browser FIPS 180-4 SHA-256 Tamper Verifier**), Project Context Drift Radar (`jira:projectPage`), **Bidirectional Confluence Spec Lock Byline (`confluence:contentBylineItem`)**, Native Jira Workflow Transition Gate (`jira:workflowValidator`), **Zero-Trust Real-Time Event Pulse (`trigger` on `avi:jira:updated:issue` & `avi:confluence:updated:page` + Zero-Click Tab-Focus Auto-Sync)**, **5-tool Self-Healing Atlassian MCP server (`rovo:mcp` + 5 `action`s)**, Native Rovo Skill (`rovo:skill`) + Open-Source `SKILL.md` Pack, and Assignable Context Sentinel Agent (`rovo:agent`) — with **zero external egress, zero stored confidential prose, 4 read-only/KVS scopes, and zero runtime LLM cost**.
+**The ticket stayed the same. The spec changed. Should the agent still ship?**
+
+Capture what a coding agent was asked to build. Check again before handoff to see which requirements, dependencies or linked Confluence pages changed. A Jira workflow validator can stop a transition when a shared baseline needs review.
+
+**Try it in under a minute.** Open a Jira issue, open Context Checkpoint and launch the sample tour. Switch back to the live issue to capture the `coding-agent` slot. Change the description, refresh and inspect the recovery delta. [Installation and test steps](docs/INSTALL.md)
+
+### What the result covers
+
+- A check uses the caller’s current permissions. The byline shows a neutral label until opened. Unreadable issues are omitted from discovery views.
+- Team creation requires Browse Projects and Edit Issues. An owner or project administrator with those permissions can replace or delete a shared baseline in the issue panel. Confirmation is tied to the reviewed version. Agent and Radar actions cannot replace team locks.
+- A single-slot MCP result leaves the transition verdict `NOT_EVALUATED`. The configured validator checks all active shared slots. Personal drafts cannot authorize a transition. Pending edits to tracked fields require a separate save and review.
+- Receipts are unsigned. The CLI checks internal consistency, issue binding and age. Anyone can assemble a consistent document. Use `verify-handoff-receipt` against the live stored baseline for the named slot. The synthetic tour exports a different schema.
+- Checks compare the captured and current states. A dependency that changes and then returns to its starting state can be missed. The new dependency encoding includes link direction. Review older captures with links before relying on them.
+
+The video and earlier screenshots document the initial release. Current permissions and receipt behavior are described above.
 
 ![Context Checkpoint — Jira Issue Cockpit with 3-Way Drift & One-Click Copy Recovery Delta](docs/assets/jira-cockpit-drift-v8.png)
 
@@ -23,21 +36,6 @@
 
 ---
 
-## Why Zero-Trust Cryptographic Guardrails Beat LLM Drift Checkers
-
-Most context-drift tools either poll `issue.updated` (noisy on harmless edits, blind to Confluence/blocker changes) or feed confidential specs into an LLM and cache prose in app storage (non-deterministic, hallucination-prone, and blocked by enterprise security reviews). **Context Checkpoint** replaces guesswork with mathematical proof:
-
-| Capability | `issue.updated` Polling | LLM-Prompt Drift Checkers | **Context Checkpoint** |
-|---|---|---|---|
-| **Determinism & Hallucination Risk** | High false positives; misses Confluence/blockers | Non-deterministic LLM prose judgments | **100% deterministic SHA-256 ADF AST + Binary Merkle Tree (`0` runtime LLM calls)** |
-| **Confidential Prose Stored in App** | None | Often caches Jira/Confluence text | **Zero bytes of plaintext ever stored in Forge KVS** (SHA-256 digests only) |
-| **Multiplayer Cross-Role Enforcement** | Single-ticket timestamp | Per-chat session only | **Team-shared work-item baselines (`coding-agent`, `pre-pr`, `qa-handoff`) + owner-isolated personal drafts (`default`), re-verified live under each caller's `api.asUser()`** |
-| **Revoked Permission Safety (`403/404`)** | Blind or silent skip | Silent skip / false green | **Proven Fail-Closed `CANNOT_VERIFY` (`12/12`, `0` unsafe greens, `0` ID leakage)** |
-| **Hard Enforcement** | Passive warning | Chat suggestion / banner | **Physical `jira:workflowValidator` block (`0` write scopes) + Issue-Bound Offline Git/CI Merkle Gate (`0` Jira tokens in CI)** |
-| **Bidirectional Recovery Loop** | One-way Jira only | Manual re-prompting | **Confluence `Blast-Radius Alert` Byline + 1-Roundtrip `recoveryDeltaBrief` & `driftedLiveContext` for Claude Code / Cursor** |
-
----
-
 ## 8-Module Bidirectional Atlassian Forge Architecture
 
 ```mermaid
@@ -45,7 +43,7 @@ flowchart LR
   subgraph AtlassianCloud["Atlassian Cloud (Caller Permissions via asUser)"]
     J["Jira Issue + Parent + Subtasks + Blockers"]
     C["Linked Confluence Specs (Nested Layout/Expand ADF AST + TinyLinks)"]
-    KVS[("Forge KVS (Team & Personal SHA-256 Baselines, Zero Plaintext)")]
+    KVS[("Forge KVS (Team & Personal SHA-256 Baselines, Digests and metadata)")]
   end
 
   subgraph ForgeApp["Context Checkpoint (Forge nodejs24.x — Zero External Egress)"]
@@ -86,10 +84,10 @@ flowchart LR
 |---|---|---|
 | `jira:issuePanel` | `context-checkpoint-panel` | Human-first 3-view cockpit (`Overview`, `Graph`, `Proof & CI`) with Radial Integrity Ring, nested ADF section diffing, dynamic Curved Bezier SVG Topology, Visual Binary Merkle Tree Diagram, one-click `Copy Recovery Delta`, 30s Empty-Site Interactive Tour, & up to 5 named slots (team-shared `coding-agent`, `pre-pr`, `qa-handoff` + personal `default`) — **works 100% deterministically even on Rovo-disabled sandboxes** |
 | `jira:projectPage` | `context-drift-radar-page` | Project-wide **Context Drift Radar** with Freshness Donut Gauge (`—` neutral empty state when untracked), live search & filter pills, JQL active-issue discovery (`statusCategory != Done`), one-click batch team baseline lock, deduplicated parallel `asUser()` sweeps, and Sprint Readiness Markdown export |
-| `confluence:contentBylineItem` | `context-checkpoint-confluence-byline` | **Bidirectional Confluence Spec Lock Radar**: live `dynamicProperties` badge directly beneath the Confluence page title warning PMs/architects across the team how many active Jira coding-agent baselines are locked to this PRD version (`v1 -> v2` drift & blocked transition alerts) |
+| `confluence:contentBylineItem` | `context-checkpoint-confluence-byline` | Opens a permission-checked list of linked shared baselines. |
 | `jira:workflowValidator` | `context-checkpoint-workflow-gate` | **Native Jira Workflow Transition Gate** (`company-managed` & `team-managed`) evaluating all active locks on the work item in a single deduplicated `asUser()` graph read and blocking transitions on `REVIEW_REQUIRED`, `CANNOT_VERIFY`, or `NO_CHECKPOINT` — while allowing forward inbound blocker completion (`In Progress -> Done`) |
-| `trigger` | `context-checkpoint-event-pulse` | **Zero-Trust Real-Time Event Pulse** (`avi:jira:updated:issue` & `avi:confluence:updated:page`) recording monotonic SHA-256 keyed numeric mutation pulses in Forge KVS with **zero `asApp()` calls and zero plaintext**, paired with **Zero-Click Tab-Focus Auto-Sync** across all 3 UIs |
-| `rovo:mcp` | `context-checkpoint-mcp` | **5-Tool Self-Healing Atlassian MCP v2 Server** (`capture-context-checkpoint`, `check-context-checkpoint` with **1-roundtrip `recoveryDeltaBrief` & `driftedLiveContext`**, `list-project-checkpoints`, `get-handoff-receipt`, and **`verify-handoff-receipt`** cross-teammate cryptographic + live-graph PR verifier) |
+| `trigger` | `context-checkpoint-event-pulse` | **Event hints** (`avi:jira:updated:issue` & `avi:confluence:updated:page`) recording monotonic SHA-256 keyed numeric mutation pulses in Forge KVS with **zero `asApp()` calls and zero plaintext**, paired with **Zero-Click Tab-Focus Auto-Sync** across all 3 UIs |
+| `rovo:mcp` | `context-checkpoint-mcp` | **5-Tool  Atlassian MCP v2 Server** (`capture-context-checkpoint`, `check-context-checkpoint` with **1-roundtrip `recoveryDeltaBrief` & `driftedLiveContext`**, `list-project-checkpoints`, `get-handoff-receipt`, and **`verify-handoff-receipt`** cross-teammate cryptographic + live-graph PR verifier) |
 | `rovo:skill` | `context-checkpoint-skill` | Dual-use **Agent Skill (`skills/context-checkpoint/SKILL.md`)** deployed natively into Rovo AND ready to drop directly into Claude Code (`examples/CLAUDE.md`), Cursor (`.cursor/rules/context-checkpoint.mdc`), Codex, or Antigravity |
 | `rovo:agent` | `context-checkpoint-sentinel` | Native **Context Sentinel** Rovo Agent inside Jira & Rovo Chat (and assignable to Jira work items via Atlassian Studio *Work items* surface) |
 
@@ -111,10 +109,10 @@ Connect external coding agents directly to Context Checkpoint's 5 `rovo:mcp` too
 
 ## Verification & 36-Scenario Synthetic Benchmark
 
-Run the complete UI build, official `@forge/manifest` + `app.rovo` lint, **84 automated unit/multiplayer-team/multi-tenant/sharded-KVS/AST/TinyLink/red-team/workflow/skill/Confluence/event-pulse/5-tool-MCP/browser-SHA256/doc-parity tests**, and 36-scenario synthetic benchmark locally:
+Run the complete UI build, official `@forge/manifest` + `app.rovo` lint, **96 automated unit/multiplayer-team/multi-tenant/sharded-KVS/AST/TinyLink/red-team/workflow/skill/Confluence/event-pulse/5-tool-MCP/browser-SHA256/doc-parity tests**, and 36-scenario synthetic benchmark locally:
 
 ```bash
-npm install
+npm ci
 npm run build:ui
 npm run lint:manifest
 npm test

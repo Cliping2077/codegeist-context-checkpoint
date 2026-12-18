@@ -1,15 +1,15 @@
 # Verification, Live Cloud E2E & Benchmark Report (`docs/TEST_REPORT.md`)
 
-Date: `2026-12-17` · App Package Version: `1.0.0` (Forge Cloud Production & Development Deployed · `Runs on Atlassian` Eligible)
+Local verification on 2026-12-18. Cloud observations below refer to the earlier release. The current suite adds direction, missing-data, workflow, receipt, permission, race and transaction checks using mocks.
 
 ---
 
-## 1. Automated Local Verification (`84 / 84 PASS`)
+## 1. Automated Local Verification (`96 / 96 PASS`)
 
 ```bash
 npm run build:ui        # Builds Issue Cockpit, Project Drift Radar, Confluence Spec Lock Byline, & preview workbench
 npm run lint:manifest   # Official @forge/manifest@13.11.0 semantic validators + Jan-2027 app.rovo check: PASSED (0 errors, 0 warnings)
-npm test                # 84/84 tests PASS
+npm test                # 96/96 tests PASS
 npm run benchmark       # 36/36 frozen synthetic scenarios exact match
 ```
 

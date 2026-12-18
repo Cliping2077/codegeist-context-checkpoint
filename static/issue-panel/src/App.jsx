@@ -775,6 +775,7 @@ export default function App({
     if (initialReport || typeof window === 'undefined' || typeof document === 'undefined') {
       return undefined;
     }
+    let obsolete = false;
     const silentSync = async () => {
       if (document.visibilityState === 'hidden') return;
       if (inFlightRef.current || sandboxStep !== null || confirmMode !== null) return;
@@ -783,15 +784,17 @@ export default function App({
       lastAutoSyncMsRef.current = now;
       try {
         const res = await bridge.invoke('getStatus', { slot: selectedSlot });
+        if (obsolete || inFlightRef.current || res?.report?.slot !== selectedSlot) return;
         if (res?.issueKey) setIssueKey(res.issueKey);
         if (res?.report) setReport(res.report);
       } catch {
-        // Silent background check ignores transient network blips
+        if (!obsolete && !inFlightRef.current) setErrorMsg('Refresh failed. Showing the previous check. Recheck before handoff.');
       }
     };
     window.addEventListener('focus', silentSync);
     document.addEventListener('visibilitychange', silentSync);
     return () => {
+      obsolete = true;
       window.removeEventListener('focus', silentSync);
       document.removeEventListener('visibilitychange', silentSync);
     };
@@ -834,6 +837,7 @@ export default function App({
       const res = await bridge.invoke('captureCheckpoint', {
         slot: selectedSlot,
         confirmReplace: true,
+        expectedCapture: report?.checkpointAt, expectedLiveRoot: report?.merkle?.currentRoot,
       });
       if (res?.issueKey) setIssueKey(res.issueKey);
       if (res?.ok && res.report) {
@@ -842,19 +846,21 @@ export default function App({
       } else {
         if (res?.report) setReport(res.report);
         setConfirmMode(null);
-        setErrorMsg('Replacement aborted: current context could not be completely verified.');
+        setErrorMsg(res?.message || 'Replacement stopped. Recheck live data and permissions.');
       }
     });
 
   const handleConfirmDelete = () =>
     runExclusive('delete', async () => {
-      const res = await bridge.invoke('deleteCheckpoint', { slot: selectedSlot });
+      const res = await bridge.invoke('deleteCheckpoint', { slot: selectedSlot, expectedCapture:report?.checkpointAt });
+      if (!res?.ok) setErrorMsg('Deletion denied. Recheck the issue and confirm ownership or project administrator access.');
       if (res?.issueKey) setIssueKey(res.issueKey);
       if (res?.report) setReport(res.report);
       setConfirmMode(null);
     });
 
   const handleOpenIssue = (key) => {
+    if (sandboxStep) return;
     if (!key || !VALID_JIRA_KEY.test(key)) return;
     if (bridge.router?.open) {
       bridge.router
@@ -864,6 +870,7 @@ export default function App({
   };
 
   const handleOpenConfluence = (webuiPath, pageId = null) => {
+    if (sandboxStep) return;
     if (!bridge.router?.open) return;
     if (pageId && /^[0-9]{1,20}$/.test(String(pageId))) {
       bridge.router
@@ -1168,7 +1175,7 @@ export default function App({
       : activeReport?.recommendation;
 
   const gateLabel =
-    activeReport?.status === 'UNCHANGED' ? 'Workflow Gate: Pass' : 'Workflow Gate: Blocked';
+    activeReport?.status === 'UNCHANGED' ? 'This slot matches' : 'Review this slot';
 
   const displayedSlot = sandboxStep ? 'coding-agent' : selectedSlot;
   const activeScopeBadge = isTeamSlotName(displayedSlot) ? 'Team slot' : 'Personal slot';
@@ -1546,8 +1553,8 @@ export default function App({
                   <ConnectedTopologySvg
                     report={activeReport}
                     issueKey={issueKey || activeReport.scope?.anchorKey}
-                    onOpenIssue={handleOpenIssue}
-                    onOpenConfluence={handleOpenConfluence}
+                    onOpenIssue={sandboxStep ? undefined : handleOpenIssue}
+                    onOpenConfluence={sandboxStep ? undefined : handleOpenConfluence}
                   />
                 ) : (
                   <div className="cp-v7-item-sub">
@@ -1651,7 +1658,7 @@ export default function App({
                     <button
                       type="button"
                       className="cp-btn cp-btn-primary"
-                      disabled={!activeReport.artifacts?.handoffPrompt}
+                      disabled={Boolean(sandboxStep) || !activeReport.artifacts?.handoffPrompt}
                       onClick={() =>
                         handleCopyText('Agent Handoff Contract', activeReport.artifacts?.handoffPrompt)
                       }
@@ -1670,7 +1677,7 @@ export default function App({
                     <button
                       type="button"
                       className="cp-btn"
-                      disabled={!activeReport.artifacts?.prReceipt}
+                      disabled={Boolean(sandboxStep) || !activeReport.artifacts?.prReceipt}
                       onClick={() =>
                         handleCopyText('PR Verification Receipt', activeReport.artifacts?.prReceipt)
                       }
@@ -1683,6 +1690,8 @@ export default function App({
                   </pre>
                 </div>
 
+                {sandboxStep ? <p>Sample only. Live CI rejects this synthetic receipt.</p> : <>
+                <p>Offline checks verify unsigned data consistency. Use verify-handoff-receipt to check the live baseline.</p>
                 <div className="cp-v7-proof-block">
                   <div className="cp-v7-header">
                     <span className="cp-v7-item-title">Offline CI &amp; MCP Quick-Start</span>
@@ -1704,7 +1713,7 @@ export default function App({
                   <pre className="cp-preview">{`# 1. Connect coding agent to Atlassian MCP v2\nclaude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp\n\n# 2. Verify ccp-receipt-v3 offline in CI (zero Jira credentials)\nnode cli/verify-receipt.mjs --file pr-body.md --issue ${
                     issueKey || activeReport.scope?.anchorKey || 'PROJ-123'
                   } --max-age-minutes 120`}</pre>
-                </div>
+                </div></>}
 
                 <details className="cp-v7-disclosure">
                   <summary>

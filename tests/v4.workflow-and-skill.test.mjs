@@ -205,7 +205,7 @@ test('v4.0 jira:workflowValidator blocks NO_CHECKPOINT, DRIFT, and CANNOT_VERIFY
   const kvs = createMemoryKvs();
   const store = createCheckpointStore({ kvsClient: kvs });
   const { state, jiraAdapter } = makeFakeJiraState();
-  const service = createCheckpointService({ store, jiraAdapter });
+  const service = createCheckpointService({ permissionFor: async () => ({edit:true}), store, jiraAdapter });
   const validator = createWorkflowValidatorHandler(service);
 
   const cloudId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';

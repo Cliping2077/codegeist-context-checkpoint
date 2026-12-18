@@ -7,7 +7,7 @@
 //   and Project Context Drift Radar (`cppi:v3`) — storing ONLY numeric entity IDs, slot names, owner digests, and timestamps.
 // - Monotonic async event-pulse ledger (`cppulse:v1`) immune to out-of-order Forge event delivery.
 // - Enforced `< 200 KiB` KVS payload size guard and 30-day read-time TTL.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   isValidIssueId,
   isValidSnapshotShape,
@@ -420,6 +420,25 @@ export function createCheckpointStore({
     return { valid: true };
   }
 
+  // Cross-invocation exclusion. Runtime budget is shorter than the lease.
+  // Readers never use the eventually consistent search index as their only directory.
+  async function withMutation({installScope,anchorId}, run) {
+    const client = await getClient();
+    const key = 'mutex:' + buildSiteIssueIndexKey({installScope,anchorId});
+    const token = randomUUID();
+    return withKeyMutex(key, async () => {
+      try {
+        await client.set(key,{token},{keyPolicy:'FAIL_IF_EXISTS',ttl:{unit:'SECONDS',value:120}});
+      } catch {
+        throw new StoreSecurityError('CONCURRENT_MODIFICATION','Another writer or storage error. Refresh and retry.');
+      }
+      try { return await run(); }
+      finally {
+        if ((await client.get(key))?.token === token) await client.delete(key);
+      }
+    });
+  }
+
   return {
     async get({ installScope, accountId, anchorId, slot = 'default' }) {
       const cleanSlot = normalizeSlotName(slot);
@@ -504,10 +523,14 @@ export function createCheckpointStore({
       };
     },
 
-    async save(
+    async save(scope,snapshot,options) {
+      return withMutation(scope,()=>this.saveLocked(scope,snapshot,options));
+    },
+
+    async saveLocked(
       { installScope, accountId, anchorId, slot = 'default', projectKey = null },
       snapshot,
-      { auditEntry = null, previousAuditLog = [] } = {}
+      { auditEntry = null, previousAuditLog = [], expectedRevision } = {}
     ) {
       const cleanSlot = normalizeSlotName(slot);
       const teamShared = isTeamSharedSlot(cleanSlot);
@@ -523,6 +546,8 @@ export function createCheckpointStore({
       const client = await getClient();
 
       const prevRecord = await client.get(key);
+      if (expectedRevision !== undefined && (prevRecord?.snapshot?.capturedAt ?? null) !== expectedRevision)
+        throw new StoreSecurityError('CONCURRENT_MODIFICATION','Checkpoint changed. Recheck before saving.');
       const prevConfIds =
         prevRecord &&
         (teamShared || prevRecord.ownerHash === ownerHash) &&
@@ -599,8 +624,19 @@ export function createCheckpointStore({
           );
         }
 
-        // Write primary snapshot record BEFORE updating secondary slot/project/Confluence indexes
-        await client.set(key, record);
+        if (teamShared) {
+          const locks = curSiteLocks.filter(l => l.storageKey !== key);
+          locks.unshift({slot:cleanSlot,storageKey:key,scopeMode:'team',ownerHash,capturedAt:snapshot.capturedAt});
+          const directory = {siteHash,locks};
+          if (typeof client.transact === 'function') {
+            await client.transact().set(key,record).set(siteIssueKey,directory).execute();
+          } else {
+            await client.set(siteIssueKey,directory);
+            await client.set(key,record);
+          }
+        } else {
+          await client.set(key, record);
+        }
 
         if (!teamShared) {
           await withKeyMutex(slotIdxKey, async () => {
@@ -625,34 +661,6 @@ export function createCheckpointStore({
             scopeMode: 'team',
             ownerHash,
             capturedAt: snapshot.capturedAt,
-          });
-        } else {
-          await withKeyMutex(siteIssueKey, async () => {
-            const existingSiteIssue = await client.get(siteIssueKey);
-            let siteLocks =
-              existingSiteIssue &&
-              existingSiteIssue.siteHash === siteHash &&
-              Array.isArray(existingSiteIssue.locks)
-                ? existingSiteIssue.locks.filter(
-                    (l) =>
-                      l &&
-                      l.scopeMode === 'team' &&
-                      typeof l.slot === 'string' &&
-                      typeof l.storageKey === 'string'
-                  )
-                : [];
-            siteLocks = siteLocks.filter((l) => l.storageKey !== key && l.slot !== cleanSlot);
-            siteLocks.unshift({
-              slot: cleanSlot,
-              storageKey: key,
-              scopeMode: 'team',
-              ownerHash,
-              capturedAt: snapshot.capturedAt,
-            });
-            await client.set(siteIssueKey, {
-              siteHash,
-              locks: siteLocks.slice(0, LIMITS.MAX_SLOTS_PER_ISSUE * 2),
-            });
           });
         }
       });
@@ -863,7 +871,11 @@ export function createCheckpointStore({
       };
     },
 
-    async appendAuditEvent({ installScope, accountId, anchorId, slot = 'default' }, auditEntry) {
+    async appendAuditEvent(scope,auditEntry) {
+      return withMutation(scope,()=>this.appendAuditLocked(scope,auditEntry));
+    },
+
+    async appendAuditLocked({ installScope, accountId, anchorId, slot = 'default' }, auditEntry) {
       if (!auditEntry || typeof auditEntry !== 'object') return;
       const cleanSlot = normalizeSlotName(slot);
       const teamShared = isTeamSharedSlot(cleanSlot);
@@ -938,28 +950,7 @@ export function createCheckpointStore({
 
     async listAllActiveIssueLocks({ installScope, accountId, anchorId }) {
       const siteHash = computeOwnerHash(installScope, '__site__');
-      const callerOwnerHash = computeOwnerHash(installScope, accountId);
-      const client = await getClient();
-      const teamLocks = await readSiteIssueTeamLocks(client, {
-        installScope,
-        anchorId,
-        siteHash,
-      });
-      // Actor-deterministic workflow gate: when team-shared locks exist on a work item,
-      // enforce the shared team locks uniformly across all teammates (private personal drafts do not block).
-      if (teamLocks.length > 0) {
-        return teamLocks;
-      }
-      const callerSlots = await this.listIssueSlots({ installScope, accountId, anchorId });
-      return callerSlots
-        .filter((s) => s && !isTeamSharedSlot(s.slot))
-        .map((s) => ({
-          slot: s.slot,
-          storageKey: buildCheckpointKey({ installScope, accountId, anchorId, slot: s.slot }),
-          scopeMode: 'personal',
-          ownerHash: callerOwnerHash,
-          capturedAt: s.capturedAt,
-        }));
+      return readSiteIssueTeamLocks(await getClient(),{installScope,anchorId,siteHash});
     },
 
     async listProjectItems({ installScope, accountId, projectKey }) {
@@ -1051,7 +1042,12 @@ export function createCheckpointStore({
       return Array.from(dedup.values());
     },
 
-    async remove({
+    async remove(scope) {
+      return withMutation(scope,()=>this.removeLocked(scope));
+    },
+
+    async removeLocked({
+      expectedRevision,
       installScope,
       accountId,
       anchorId,
@@ -1067,6 +1063,8 @@ export function createCheckpointStore({
       const client = await getClient();
       const supportsShardedQuery = typeof client.query === 'function';
       const existingRec = await client.get(key);
+      if (expectedRevision !== undefined && (existingRec?.snapshot?.capturedAt ?? null) !== expectedRevision)
+        throw new StoreSecurityError('CONCURRENT_MODIFICATION','Refresh before deleting.');
 
       // Delete secondary Confluence, Issue, and Project index shards BEFORE deleting the primary
       // snapshot record so an interrupted delete never orphans secondary shards without existingRec!
@@ -1144,22 +1142,8 @@ export function createCheckpointStore({
             buildSiteIssueShardKey({ installScope, anchorId, slot: cleanSlot })
           );
         }
-        const siteIssueKey = buildSiteIssueIndexKey({ installScope, anchorId });
-        await withKeyMutex(siteIssueKey, async () => {
-          const siteDir = await client.get(siteIssueKey);
-          if (siteDir && siteDir.siteHash === siteHash && Array.isArray(siteDir.locks)) {
-            const keptLocks = siteDir.locks.filter((l) => l.storageKey !== key);
-            if (keptLocks.length === 0) {
-              await client.delete(siteIssueKey);
-            } else {
-              await client.set(siteIssueKey, { siteHash, locks: keptLocks });
-            }
-          }
-        });
       }
 
-      // Clean up project radar index shards deterministically using BOTH caller-passed projectKey
-      // AND stored opaque SHA-256 projectRefKeys (succeeds even when Jira returns 404/403 or issue moved projects!)
       const candidateProjRefKeys = new Set(
         Array.isArray(existingRec?.projectRefKeys)
           ? existingRec.projectRefKeys.filter((rk) => typeof rk === 'string')
@@ -1209,7 +1193,19 @@ export function createCheckpointStore({
       }
 
       // Delete primary snapshot record LAST after all secondary shards are cleanly pruned
-      await client.delete(key);
+      if (teamShared) {
+        const dirKey=buildSiteIssueIndexKey({installScope,anchorId});
+        const dir=await client.get(dirKey);
+        const kept={siteHash,locks:(dir?.locks || []).filter(l=>l.storageKey!==key)};
+        if (typeof client.transact==='function') {
+          const tx=client.transact().delete(key);
+          if (kept.locks.length) tx.set(dirKey,kept); else tx.delete(dirKey);
+          await tx.execute();
+        } else {
+          await client.delete(key);
+          if (kept.locks.length) await client.set(dirKey,kept); else await client.delete(dirKey);
+        }
+      } else await client.delete(key);
       return { deleted: true, slot: cleanSlot };
     },
 

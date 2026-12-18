@@ -1,12 +1,12 @@
 {
   "name": "context-checkpoint-forge",
-  "version": "1.0.0",
+  "version": "3.2.0",
   "private": false,
   "repository": {
     "type": "git",
     "url": "https://github.com/Cliping2077/codegeist-context-checkpoint.git"
   },
-  "description": "Context Checkpoint — Zero-trust SHA-256 Merkle drift guard across Jira, Confluence, Workflow Validators, Live Event Triggers, 5-tool Rovo MCP, and offline CI pipelines on Atlassian Forge.",
+  "description": "Detect Jira and Confluence changes during a coding handoff, review differences and check shared baselines at transition time.",
   "type": "module",
   "main": "src/index.js",
   "scripts": {

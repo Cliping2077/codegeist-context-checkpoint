@@ -307,7 +307,7 @@ function enrichReport({
       receiptId: currentMerkle?.receiptId || null,
       baselineRoot: baselineMerkle?.merkleRoot || null,
       ...(hasForwardResolvedBlockers && rawBaselineMerkle?.merkleRoot
-        ? { capturedBaselineRoot: rawBaselineMerkle.merkleRoot }
+        ? { capturedBaselineRoot: rawBaselineMerkle.merkleRoot, capturedLeaves: rawBaselineMerkle.leaves }
         : {}),
       currentRoot: currentMerkle?.merkleRoot || null,
       leafCount: currentMerkle?.leafCount || 0,
@@ -534,11 +534,28 @@ function collectBaselineJiraIds(snapshot) {
   return ids;
 }
 
+async function jiraMutationPermission(id) {
+  const mod = await import('@forge/api');
+  const api = typeof mod.asUser === 'function' ? mod : mod.default?.default || mod.default;
+  const route = mod.route || mod.default?.route;
+  const response = await api.asUser().requestJira(
+    route`/rest/api/3/mypermissions?issueId=${id}&permissions=BROWSE_PROJECTS,EDIT_ISSUES,ADMINISTER_PROJECTS`
+  );
+  if (!response.ok) return {};
+  const grants = (await response.json())?.permissions;
+  return {edit: grants?.BROWSE_PROJECTS?.havePermission === true && grants?.EDIT_ISSUES?.havePermission === true,
+          admin: grants?.ADMINISTER_PROJECTS?.havePermission === true};
+}
+
+const denied = () => ({ok:false,errorCode:'REVIEW_OR_ACCESS_REQUIRED',
+  message:'Recheck this issue. Team changes require Edit Issues and replacement requires the owner or a project administrator.'});
+
 export function createCheckpointService({
   store = createCheckpointStore(),
   jiraAdapter = createJiraAdapter(),
   now = () => new Date(),
   ttlMs = LIMITS.DEFAULT_TTL_MS,
+  permissionFor = jiraMutationPermission,
 } = {}) {
   function nowIso() {
     return now().toISOString();
@@ -569,6 +586,13 @@ export function createCheckpointService({
         ? { siteUrl: principal.siteUrl.trim() }
         : {}),
     };
+  }
+
+  async function allowTeam(id,existing) {
+    try {
+      const grants=await permissionFor(id);
+      return grants?.edit===true && (!existing || existing.capturedByCaller || grants.admin===true);
+    } catch { return false; }
   }
 
   async function buildDeduplicatedLiveLoader(entries, cleanPrincipal, deadlineMs = null) {
@@ -732,17 +756,7 @@ export function createCheckpointService({
         !preloadedRecord.corrupted &&
         (storageEntry || lightweightSweep)
       ) {
-        if (storageEntry && isValidIssueId(String(targetRef)) && typeof store.remove === 'function') {
-          await store
-            .remove({
-              ...cleanPrincipal,
-              anchorId: String(targetRef),
-              slot: cleanSlot,
-              projectKey: hintProjectKey,
-              pageId: hintPageId,
-            })
-            .catch(() => {});
-        }
+        // A stale index must never delete a recently recreated baseline.
         return {
           status: STATES.NONE,
           slot: cleanSlot,
@@ -1049,6 +1063,7 @@ export function createCheckpointService({
       expectedProjectKey = null,
       slot = 'default',
       confirmReplace = false,
+      expectedCapture, expectedLiveRoot, requireReview=false,
       actorSource = 'UI',
       deadlineMs = null,
     }) {
@@ -1085,7 +1100,7 @@ export function createCheckpointService({
         };
       }
 
-      if (trustedAnchorId && isValidIssueId(String(trustedAnchorId))) {
+      if (!isTeamSharedSlot(cleanSlot) && trustedAnchorId && isValidIssueId(String(trustedAnchorId))) {
         const preExisting = await store.get({
           ...cleanPrincipal,
           anchorId: String(trustedAnchorId),
@@ -1165,7 +1180,12 @@ export function createCheckpointService({
       }
 
       const existing = await store.get({ ...cleanPrincipal, anchorId, slot: cleanSlot });
-      if ((existing.snapshot || existing.corrupted) && confirmReplace !== true) {
+      const protectedSlot = isTeamSharedSlot(cleanSlot);
+      const replacing = Boolean(existing.snapshot || existing.corrupted);
+      if (protectedSlot && !await allowTeam(anchorId, replacing ? existing : null)) return denied();
+      if (protectedSlot && confirmReplace && (actorSource !== 'UI' ||
+          (requireReview && (!existing.snapshot || expectedCapture !== existing.snapshot.capturedAt)))) return denied();
+      if (replacing && confirmReplace !== true) {
         return {
           ok: false,
           errorCode: 'CONFIRM_REPLACE_REQUIRED',
@@ -1195,6 +1215,8 @@ export function createCheckpointService({
         };
       }
       const merkle = buildSnapshotMerkleData(snapshot);
+      if (protectedSlot && confirmReplace && requireReview && merkle.merkleRoot !== expectedLiveRoot)
+        return {ok:false,errorCode:'RECHECK',message:'Requirements changed since your review. Recheck and confirm again.'};
       const auditEntry = {
         at: checkedAt,
         source: actorSource,
@@ -1215,7 +1237,7 @@ export function createCheckpointService({
           snapshot,
           {
             auditEntry,
-            previousAuditLog: existing.auditLog || [],
+            previousAuditLog: existing.auditLog || [], expectedRevision:existing.snapshot?.capturedAt ?? null,
           }
         );
       } catch (err) {
@@ -1263,7 +1285,7 @@ export function createCheckpointService({
       principal,
       trustedAnchorId,
       slot = 'default',
-      projectKey = null,
+      projectKey = null, expectedCapture, requireReview=false,
     }) {
       const checkedAt = nowIso();
       let cleanPrincipal;
@@ -1295,12 +1317,18 @@ export function createCheckpointService({
       }
 
       const anchorId = String(trustedAnchorId);
-      await store.remove({
-        ...cleanPrincipal,
+      const current = await store.get({...cleanPrincipal,anchorId,slot:cleanSlot});
+      if (isTeamSharedSlot(cleanSlot)) {
+        const live = await jiraAdapter.loadLiveContext(anchorId,{installScope:cleanPrincipal.installScope,siteUrl:cleanPrincipal.siteUrl});
+        if (!live.ok || live.contextInput.id !== anchorId || !current.snapshot ||
+            (requireReview && expectedCapture !== current.snapshot.capturedAt) || !await allowTeam(anchorId,current)) return denied();
+      }
+      try { await store.remove({
+        ...cleanPrincipal, expectedRevision:current.snapshot?.capturedAt ?? null,
         anchorId,
         slot: cleanSlot,
         projectKey,
-      });
+      }); } catch { return denied(); }
 
       const report = await this.checkContext({
         principal: cleanPrincipal,
@@ -1372,7 +1400,7 @@ export function createCheckpointService({
           recordAudit: false,
         });
 
-        const accessible =
+        const accessible = Boolean(report.scope?.anchorKey) &&
           !report.reasonCodes.includes(REASON_CODES.ANCHOR_UNAVAILABLE) &&
           !report.reasonCodes.includes(REASON_CODES.UNTRUSTED_CONTEXT);
 
@@ -1404,7 +1432,7 @@ export function createCheckpointService({
         };
       });
 
-      const activeItems = verifiedItems.filter((it) => it.status !== STATES.NONE);
+      const activeItems = verifiedItems.filter(it => it.status !== STATES.NONE && it.anchorId !== null);
       const trackedAnchorSet = new Set(activeItems.map((it) => it.anchorId).filter(Boolean));
 
       let untrackedItems = [];
@@ -1537,7 +1565,7 @@ export function createCheckpointService({
           result: false,
           status: STATES.NONE,
           reasonCode: 'NO_CHECKPOINT',
-          errorMessage: `Context Checkpoint Gate [NO_CHECKPOINT]: No context baseline captured for ${issueLabel}. Capture a checkpoint in the Context Checkpoint panel or via Rovo/MCP before transitioning.`,
+          errorMessage: `Context Checkpoint Gate [NO_CHECKPOINT]: No context baseline captured for ${issueLabel}. Capture a team checkpoint in the Context Checkpoint panel or via Rovo/MCP before transitioning.`,
         };
       }
 
@@ -1639,7 +1667,7 @@ export function createCheckpointService({
           result: false,
           status: STATES.NONE,
           reasonCode: 'NO_CHECKPOINT',
-          errorMessage: `Context Checkpoint Gate [NO_CHECKPOINT]: No context baseline captured for ${issueLabel}. Capture a checkpoint in the Context Checkpoint panel or via Rovo/MCP before transitioning.`,
+          errorMessage: `Context Checkpoint Gate [NO_CHECKPOINT]: No context baseline captured for ${issueLabel}. Capture a team checkpoint in the Context Checkpoint panel or via Rovo/MCP before transitioning.`,
         };
       }
 
@@ -1763,6 +1791,9 @@ export function createCheckpointService({
         };
       }
 
+      if (fastBylineOnly) {
+        return {ok:true, bylineTitle:'Context Checkpoint',bylineTooltip:'Check linked work items with your current Jira permissions.', items:[]};
+      }
       const indexed = await store.listConfluenceImpactItems({
         ...cleanPrincipal,
         pageId: cleanPageId,
@@ -1787,91 +1818,6 @@ export function createCheckpointService({
         };
       }
 
-      if (fastBylineOnly) {
-        if (typeof jiraAdapter.getConfluencePageMetadata === 'function') {
-          const count = indexed.length;
-          const pageMeta = await jiraAdapter.getConfluencePageMetadata(cleanPageId);
-          if (!pageMeta.ok) {
-            return {
-              ok: true,
-              checkedAt,
-              pageId: cleanPageId,
-              summary: {
-                activeLocksCount: count,
-                freshCount: 0,
-                driftedCount: 0,
-                cannotVerifyCount: count,
-                workflowGatesBlockedCount: count,
-              },
-              bylineTitle: `Context Checkpoint · ${count} Lock${count === 1 ? '' : 's'} (Verify)`,
-              bylineTooltip: `${count} linked Jira baseline(s) could not be verified under current Confluence permissions.`,
-              items: [],
-            };
-          }
-          const liveVer = pageMeta.page.versionNumber;
-          const currentNowMs = nowMs();
-          let expiredCount = 0;
-          let driftedCount = 0;
-          for (const it of indexed) {
-            if (it?.capturedAt && isSnapshotExpired({ capturedAt: it.capturedAt }, currentNowMs, ttlMs)) {
-              expiredCount += 1;
-            } else if (
-              Number.isInteger(it?.capturedVersionNumber) &&
-              it.capturedVersionNumber !== liveVer
-            ) {
-              driftedCount += 1;
-            }
-          }
-          const freshCount = Math.max(0, count - driftedCount - expiredCount);
-          const bylineTitle =
-            driftedCount > 0
-              ? `Context Checkpoint · ${count} Lock${count === 1 ? '' : 's'} (${driftedCount} Drift!)`
-              : expiredCount > 0
-              ? `Context Checkpoint · ${count} Lock${count === 1 ? '' : 's'} (Verify)`
-              : `Context Checkpoint · ${count} Agent Lock${count === 1 ? '' : 's'}`;
-          const bylineTooltip =
-            driftedCount > 0
-              ? `${driftedCount} locked Jira coding-agent baseline(s) drifted from this Confluence spec (v${liveVer}) — transitions are blocked until reviewed.`
-              : expiredCount > 0
-              ? `${expiredCount} linked Jira baseline(s) exceeded the 30-day TTL and require re-verification.`
-              : `${count} active Jira baseline(s) match Confluence version v${liveVer}. Click to inspect impact.`;
-          return {
-            ok: true,
-            checkedAt,
-            pageId: cleanPageId,
-            summary: {
-              activeLocksCount: count,
-              freshCount,
-              driftedCount,
-              cannotVerifyCount: expiredCount,
-              workflowGatesBlockedCount: driftedCount + expiredCount,
-            },
-            bylineTitle,
-            bylineTooltip,
-            items: [],
-          };
-        }
-        // Fallback for lightweight unit-test mock adapters without `getConfluencePageMetadata`
-        if (indexed.length > 3) {
-          const count = indexed.length;
-          return {
-            ok: true,
-            checkedAt,
-            pageId: cleanPageId,
-            summary: {
-              activeLocksCount: count,
-              freshCount: 0,
-              driftedCount: 0,
-              cannotVerifyCount: 0,
-              workflowGatesBlockedCount: 0,
-            },
-            bylineTitle: `Context Checkpoint · ${count} Agent Lock${count > 1 ? 's' : ''}`,
-            bylineTooltip: `${count} active Jira baseline(s) depend on this Confluence page. Click to inspect live spec drift and blocked transitions.`,
-            items: [],
-          };
-        }
-      }
-
       const {
         liveByAnchor: confLiveByAnchor,
         recordsByEntryKey: confRecordsByKey,
@@ -1894,7 +1840,7 @@ export function createCheckpointService({
           recordAudit: false,
         });
 
-        const accessible =
+        const accessible = Boolean(report.scope?.anchorKey) &&
           !report.reasonCodes.includes(REASON_CODES.ANCHOR_UNAVAILABLE) &&
           !report.reasonCodes.includes(REASON_CODES.UNTRUSTED_CONTEXT);
 
@@ -1910,7 +1856,7 @@ export function createCheckpointService({
             )
             .slice(0, 4) || [];
 
-        const unlinkedFromIssue = accessible && matchedConfPage === null;
+        const unlinkedFromIssue = accessible && report.status !== STATES.UNKNOWN && matchedConfPage === null;
         const specVersionMoved =
           accessible &&
           matchedConfPage !== null &&
@@ -1935,7 +1881,7 @@ export function createCheckpointService({
           slot: entry.slot,
           status: report.status,
           capturedAt: accessible ? report.checkpointAt || entry.capturedAt : null,
-          capturedVersionNumber: entry.capturedVersionNumber ?? null,
+          capturedVersionNumber: accessible ? entry.capturedVersionNumber ?? null : null,
           liveVersionNumber: matchedConfPage?.versionNumber ?? null,
           unlinkedFromIssue,
           specDrifted,
@@ -1951,7 +1897,7 @@ export function createCheckpointService({
         };
       });
 
-      const activeItems = evaluated.filter((it) => it.status !== STATES.NONE);
+      const activeItems = evaluated.filter(it => it.status !== STATES.NONE && it.anchorId !== null);
       const freshCount = activeItems.filter((i) => i.status === STATES.SAME).length;
       const driftedCount = activeItems.filter((i) => i.status === STATES.CHANGED).length;
       const cannotVerifyCount = activeItems.filter((i) => i.status === STATES.UNKNOWN).length;

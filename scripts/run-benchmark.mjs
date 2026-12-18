@@ -88,7 +88,7 @@ function buildScenarioAdapters(scenarioState, getPhase) {
       return { status: 403, async json() { return { message: 'Forbidden' }; } };
     }
 
-    return { status: 200, async json() { return structuredClone(found); } };
+    return { status: 200, async json() { return {body: {atlas_doc_format:{value:{type:'doc',version:1,content:[]}}}, ...structuredClone(found)}; } };
   }
 
   const confluenceAdapter = createConfluenceAdapter({
@@ -139,7 +139,7 @@ export async function runSyntheticBenchmark() {
 
     const store = createCheckpointStore({ kvsClient, now: () => clockMs });
     const jiraAdapter = buildScenarioAdapters(scenario.state, () => phase);
-    const service = createCheckpointService({
+    const service = createCheckpointService({ permissionFor:async()=>({edit:true}),
       store,
       jiraAdapter,
       now: () => new Date(clockMs),

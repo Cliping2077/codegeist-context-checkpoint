@@ -95,6 +95,8 @@ export function createResolverHandlers(service = createCheckpointService()) {
         trustedAnchorId: trusted.trustedAnchorId,
         slot,
         confirmReplace,
+        expectedCapture:req.payload?.expectedCapture, expectedLiveRoot:req.payload?.expectedLiveRoot,
+        requireReview:true,
         actorSource: 'UI',
       });
       return { ...result, issueKey: trusted.trustedIssueKey };
@@ -113,7 +115,7 @@ export function createResolverHandlers(service = createCheckpointService()) {
         principal: trusted.principal,
         trustedAnchorId: trusted.trustedAnchorId,
         slot,
-        projectKey,
+        projectKey, expectedCapture:req.payload?.expectedCapture, requireReview:true,
       });
       return { ...result, issueKey: trusted.trustedIssueKey };
     },

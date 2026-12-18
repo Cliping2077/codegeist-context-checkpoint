@@ -331,7 +331,7 @@ function validateAndFingerprint(input) {
     anchor: {
       summaryHash: hashValue(input.summary),
       descriptionHash: hashValue(input.description),
-      dependencySetHash: hashValue(dependencies.map((d) => d.id)),
+      dependencySetHash: hashValue(dependencies.map((d) => [d.id, d.direction || null])),
       subtaskSetHash: hashValue(subtasks.map((s) => s.id)),
       parentIdHash: hashValue(parent ? parent.id : null),
       confluenceSetHash: hashValue(confluencePages.map((p) => p.id)),
@@ -643,6 +643,9 @@ export function check(snapshot, input, options = {}) {
   for (const [pageId, curPage] of nowConfMap.entries()) {
     if (oldConfMap.has(pageId)) {
       const prevPage = oldConfMap.get(pageId);
+      if (prevPage.bodyHash && !curPage.bodyHash) {
+        return unknownResult(REASON_CODES.CONFLUENCE_SOURCE_UNAVAILABLE);
+      }
       const bodyDrifted =
         prevPage.bodyHash && curPage.bodyHash && prevPage.bodyHash !== curPage.bodyHash;
       if (prevPage.versionHash !== curPage.versionHash || bodyDrifted) {

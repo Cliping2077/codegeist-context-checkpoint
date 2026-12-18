@@ -51,7 +51,7 @@ async function loadJsxComponent(relPath) {
   return mod.exports.default || mod.exports;
 }
 
-function createMultiplayerWorld() {
+function createMultiplayerWorld(permissionFor=async()=>({edit:true})) {
   const mem = new Map();
   const kvs = {
     async get(k) {
@@ -231,7 +231,7 @@ function createMultiplayerWorld() {
   });
 
   const store = createCheckpointStore({ kvsClient: kvs });
-  const service = createCheckpointService({ store, jiraAdapter });
+  const service = createCheckpointService({ permissionFor, store, jiraAdapter });
   const mcp = createMcpSuite(service);
   const siteId = '2147133a-2dd9-4136-9f2b-28488fce0a4c';
   const principal = (acct) => ({ accountId: acct, installScope: siteId });
@@ -242,7 +242,7 @@ function createMultiplayerWorld() {
   });
 
   return {
-    mem,
+    mem, kvs, store,
     issues,
     confPages,
     service,
@@ -315,9 +315,7 @@ test('v10 Multiplayer Team Collaboration: Alice locks coding-agent -> PM Carol s
     principal: w.principal('acct-eve'),
     pageId: '4227350',
   });
-  assert.equal(eveImpact.summary.cannotVerifyCount, 1);
-  assert.equal(eveImpact.items[0].issueKey, null);
-  assert.equal(eveImpact.items[0].summary, '(Restricted Jira work item)');
+  assert.deepEqual(eveImpact.items, []);
 
   // 4. Tech Lead Bob validates workflow transition on CHK-2 -> PASSES in single shared read
   w.setActor('acct-bob');
@@ -329,7 +327,7 @@ test('v10 Multiplayer Team Collaboration: Alice locks coding-agent -> PM Carol s
   assert.equal(bobGatePass.result, true);
   assert.equal(bobGatePass.status, STATES.SAME);
 
-  // 5. Reviewer Bob verifies Alice's PR receipt via 5th MCP tool (`verify-handoff-receipt`) -> VERIFIED_FRESH_AND_AUTHENTIC
+  // 5. Reviewer Bob verifies Alice's PR receipt via 5th MCP tool (`verify-handoff-receipt`) -> LIVE_BASELINE_MATCHED
   const bobMcpVerify = await w.mcp.verifyHandoffReceipt(
     {
       issueKey: 'CHK-2',
@@ -338,7 +336,7 @@ test('v10 Multiplayer Team Collaboration: Alice locks coding-agent -> PM Carol s
     w.mcpCtx('acct-bob')
   );
   assert.equal(bobMcpVerify.verified, true);
-  assert.equal(bobMcpVerify.verdict, 'VERIFIED_FRESH_AND_AUTHENTIC');
+  assert.equal(bobMcpVerify.verdict, 'LIVE_BASELINE_MATCHED');
 
   // 6. PM Carol edits nested 2-column Confluence section "Webhook Retry SLA" and bumps PRD v3 -> v4
   const conf4 = w.confPages.get('4227350');
@@ -932,7 +930,7 @@ test('v10 HIGH-2 Guard: Confluence dynamicProperties executes in O(1) (0 Jira HT
     { extension: { content: { id: '4227350' } } },
     { accountId: 'acct-carol', cloudId: '2147133a-2dd9-4136-9f2b-28488fce0a4c' }
   );
-  assert.equal(dyn.title, 'Context Checkpoint · 2 Agent Locks');
+  assert.equal(dyn.title, 'Context Checkpoint');
   // Zero Jira issue or remotelink calls fired on Confluence page load!
   assert.deepEqual(w.getCounters(), { issueFetchCount: 0, remoteLinkFetchCount: 0 });
 });
@@ -1121,11 +1119,11 @@ test('v10 Round-3 HIGH-3 & HIGH-4 Guard: verify-handoff-receipt blocks side-slot
   };
   w.setActor('acct-bob');
   const bobForwardVerify = await w.mcp.verifyHandoffReceipt(
-    { issueKey: 'CHK-2', receiptMarkdown: preResolutionReceipt, maxAgeMinutes: 999999 },
+    { issueKey: 'CHK-2', receiptMarkdown: preResolutionReceipt, maxAgeMinutes: 240 },
     w.mcpCtx('acct-bob')
   );
   assert.equal(bobForwardVerify.verified, true);
-  assert.equal(bobForwardVerify.verdict, 'VERIFIED_FRESH_AND_AUTHENTIC');
+  assert.equal(bobForwardVerify.verdict, 'LIVE_BASELINE_MATCHED');
 
   // 3. Confluence PRD drifts to v4 -> `coding-agent` is now REVIEW_REQUIRED.
   // Rogue agent captures side slot `alt-slot` against v4 without replacing `coding-agent`!
@@ -1144,7 +1142,7 @@ test('v10 Round-3 HIGH-3 & HIGH-4 Guard: verify-handoff-receipt blocks side-slot
   // Reviewer Bob runs verify-handoff-receipt on `alt-slot` -> BLOCKED because `coding-agent` is drifted!
   w.setActor('acct-bob');
   const sideVerify = await w.mcp.verifyHandoffReceipt(
-    { issueKey: 'CHK-2', receiptMarkdown: sideReceipt.prVerificationReceiptMarkdown, maxAgeMinutes: 999999 },
+    { issueKey: 'CHK-2', receiptMarkdown: sideReceipt.prVerificationReceiptMarkdown, maxAgeMinutes: 240 },
     w.mcpCtx('acct-bob')
   );
   assert.equal(sideVerify.verified, false);
@@ -1163,7 +1161,7 @@ test('v10 Round-3 HIGH-3 & HIGH-4 Guard: verify-handoff-receipt blocks side-slot
   );
   w.setActor('acct-bob');
   const bobPersonalCheck = await w.mcp.verifyHandoffReceipt(
-    { issueKey: 'CHK-9', receiptMarkdown: personalRec.prVerificationReceiptMarkdown, maxAgeMinutes: 999999 },
+    { issueKey: 'CHK-9', receiptMarkdown: personalRec.prVerificationReceiptMarkdown, maxAgeMinutes: 240 },
     w.mcpCtx('acct-bob')
   );
   assert.equal(bobPersonalCheck.verified, false);
@@ -1224,7 +1222,7 @@ test('v10 Round-3 HIGH-5 & HIGH-6 Guard: Sharded @forge/kvs prefix queries elimi
 
   const w = createMultiplayerWorld();
   const shardedStore = createCheckpointStore({ kvsClient: queryKvs });
-  const shardedService = createCheckpointService({
+  const shardedService = createCheckpointService({ permissionFor: async () => ({edit:true}),
     store: shardedStore,
     jiraAdapter: {
       loadLiveContext: (id) =>
@@ -1340,7 +1338,7 @@ test('v10 Round-4 HIGH-1 Guard: Live Forge gateway raw.self + serverInfo/siteUrl
           async json() {
             return {
               id: '4227350',
-              title: 'Internal Spec',
+              body: {atlas_doc_format:{value:{type:'doc',version:1,content:[]}}}, title: 'Internal Spec',
               status: 'current',
               version: { number: 2 },
             };
@@ -1435,10 +1433,10 @@ test('v10 Round-4 HIGH-2 & HIGH-3 Guard: Default MCP coding-agent team parity, a
     w.mcpCtx('acct-alice')
   );
   w.issues.get('20002').fields.summary = 'Updated team-approved CSV worker';
-  await w.mcp.captureContextCheckpoint(
-    { issueKey: 'CHK-2', slot: 'coding-agent', confirmReplace: true },
-    w.mcpCtx('acct-alice')
-  );
+  const approved = await w.service.captureCheckpoint({
+    principal:w.principal('acct-alice'),issueIdOrKey:'CHK-2',slot:'coding-agent',confirmReplace:true,actorSource:'UI'
+  });
+  assert.equal(approved.ok,true);
 
   // Both Alice and Bob pass jira:workflowValidator deterministically (Alice's private `default` draft does not block team transition!)
   const aliceGate = await w.service.validateWorkflowTransition({
@@ -1461,12 +1459,13 @@ test('v10 Round-4 HIGH-2 & HIGH-3 Guard: Default MCP coding-agent team parity, a
     slot: 'coding-agent',
   });
   w.issues.delete('20009'); // Simulate Jira issue 404 deletion
-  await w.service.deleteCheckpoint({
+  const rejectedDelete = await w.service.deleteCheckpoint({
     principal: w.principal('acct-alice'),
     trustedAnchorId: '20009',
     slot: 'coding-agent',
     projectKey: null, // Omitted projectKey while Jira returns 404!
   });
+  assert.equal(rejectedDelete.ok,false);
   const radarAfterDelete = await w.service.sweepProjectCheckpoints({
     principal: w.principal('acct-bob'),
     projectKey: 'CHK',
@@ -1545,11 +1544,13 @@ test('v10 Round-4 HIGH-4 & MEDIUM-1 Guard: CLI --flag=value & unknown-flag fail-
 
   w.setActor('acct-bob');
   const seqVerify = await w.mcp.verifyHandoffReceipt(
-    { issueKey: 'CHK-2', receiptMarkdown: midReceipt.prVerificationReceiptMarkdown, maxAgeMinutes: 999999 },
+    { issueKey: 'CHK-2', receiptMarkdown: midReceipt.prVerificationReceiptMarkdown, maxAgeMinutes: 240 },
     w.mcpCtx('acct-bob')
   );
-  assert.equal(seqVerify.verified, true);
-  assert.equal(seqVerify.verdict, 'VERIFIED_FRESH_AND_AUTHENTIC');
+  assert.equal(seqVerify.verified, false);
+  assert.equal(seqVerify.verdict,'STALE_AGAINST_LIVE_GRAPH');
+  const fresh=await w.mcp.getHandoffReceipt({issueKey:'CHK-2'},w.mcpCtx('acct-bob'));
+  assert.equal((await w.mcp.verifyHandoffReceipt({issueKey:'CHK-2',receiptMarkdown:fresh.prVerificationReceiptMarkdown},w.mcpCtx('acct-bob'))).verified,true);
 });
 
 test('v10 Round-4 MEDIUM-2 & MEDIUM-5 Guard: ADF expand emits zero 0-block duplicate sections, and App.jsx Graph & Proof tabs render strict-CSP safe', async () => {
@@ -1635,7 +1636,7 @@ test('v10 Round-5 HIGH-1 & MEDIUM-1/2/3 Guard: Multi-tenant warm-container serve
     requestPageAsUser: async (pageId) => ({
       status: 200,
       async json() {
-        return { id: String(pageId), title: 'Tenant Spec', status: 'current', version: { number: 1 } };
+        return { id: String(pageId), body: {atlas_doc_format:{value:{type:'doc',version:1,content:[]}}}, title: 'Tenant Spec', status: 'current', version: { number: 1 } };
       },
     }),
     retryDelayMs: 1,
@@ -1724,4 +1725,120 @@ test('v10 Round-5 HIGH-1 & MEDIUM-1/2/3 Guard: Multi-tenant warm-container serve
   assert.ok(expiredHtml.includes('Unverified'));
   assert.ok(!expiredHtml.includes('cp-dot-same'), 'CANNOT_VERIFY must never render green item dots');
   assert.ok(!expiredHtml.includes('>Matched<'), 'CANNOT_VERIFY must never render Matched sub-items');
+});
+
+import {createWorkflowValidatorHandler} from '../src/server/workflowValidator.mjs';
+async function reviewWorld() {
+  const w=createMultiplayerWorld();
+  const p={principal:w.principal('acct-alice'),trustedAnchorId:'20002',slot:'coding-agent'};
+  const cap=await w.service.captureCheckpoint(p);
+  assert.equal(cap.ok,true);
+  return {w,p,cap};
+}
+test('Edges have direction even when all node data matches',async()=>{
+  const {w,p,cap}=await reviewWorld();
+  const link=w.issues.get('20002').fields.issuelinks[0];
+  link.outwardIssue=link.inwardIssue; delete link.inwardIssue;
+  const r=await w.service.checkContext(p);
+  assert.equal(r.status,STATES.CHANGED);
+  assert.notEqual(r.merkle.currentRoot,cap.report.merkle.currentRoot);
+});
+test('Incomplete Confluence evidence cannot authorize transition',async()=>{
+  const {w,p}=await reviewWorld();delete w.confPages.get('4227350').body;
+  assert.equal((await w.service.checkContext(p)).status,STATES.UNKNOWN);
+  assert.equal((await w.service.validateWorkflowTransition(p)).result,false);
+});
+test('Pending edits fail closed without blocking unrelated transition fields',async()=>{
+  const {w}=await reviewWorld();
+  const run=modifiedFields=>createWorkflowValidatorHandler(w.service)(
+    {issue:{id:'20002',key:'CHK-2'},user:'acct-alice',modifiedFields},w.mcpCtx('acct-alice'));
+  for(const partial of [{summary:'next'},{description:null},{parent:null},{issuelinks:[]}]){
+    assert.equal((await run(partial)).result,false);
+  }
+  assert.equal((await run({priority:'2'})).result,true);
+});
+test('Restricted users cannot remove team state or see a count on a page byline',async()=>{
+  const {w,p}=await reviewWorld();w.setActor('acct-eve');
+  const principal=w.principal('acct-eve');
+  assert.equal((await w.service.deleteCheckpoint({...p,principal})).ok,false);
+  const info=await w.service.inspectConfluenceImpact({principal,pageId:'4227350',fastBylineOnly:true});
+  assert.equal(info.bylineTitle,'Context Checkpoint');
+  w.setActor('acct-alice');assert.equal((await w.service.checkContext(p)).status,STATES.SAME);
+});
+test('One matching slot does not certify all team locks',async()=>{
+  const {w,p}=await reviewWorld();w.issues.get('20002').fields.summary='New';
+  const r=await w.mcp.captureContextCheckpoint({issueKey:'CHK-2',slot:'pre-pr'},w.mcpCtx('acct-alice'));
+  assert.equal(r.ok,true);assert.equal(r.workflowGateVerdict,'NOT_EVALUATED');
+  assert.equal((await w.service.validateWorkflowTransition(p)).result,false);
+});
+test('A sample cannot be used as PR evidence for a live issue',()=>{
+  const r=buildJudgeSandboxReport('locked','ABC-45');
+  assert.equal(verifyReceiptMarkdown(r.artifacts.prReceipt).ok,false);
+  assert.ok(!r.artifacts.prReceipt.includes('ABC-45'));
+});
+test('Only the panel can acknowledge a shared replacement',async()=>{
+  const {w}=await reviewWorld();
+  const result=await w.mcp.captureContextCheckpoint({issueKey:'CHK-2',confirmReplace:true},w.mcpCtx('acct-alice'));
+  assert.equal(result.ok,false);assert.equal(result.errorCode,'PANEL_REVIEW_REQUIRED');
+});
+
+test('Browse alone cannot create a shared checkpoint',async()=>{
+ const w=createMultiplayerWorld(async()=>({edit:false}));
+ const opt={principal:w.principal('acct-alice'),trustedAnchorId:'20002'};
+ assert.equal((await w.service.captureCheckpoint({...opt,slot:'coding-agent'})).ok,false);
+ assert.equal((await w.service.captureCheckpoint({...opt,slot:'default'})).ok,true);
+});
+test('Edit does not allow a second owner to replace or delete',async()=>{
+ const {w,p,cap}=await reviewWorld();
+ w.setActor('acct-bob');
+ const opt={...p,principal:w.principal('acct-bob'),confirmReplace:true,requireReview:true,
+ expectedCapture:cap.report.checkpointAt,expectedLiveRoot:cap.report.merkle.currentRoot};
+ assert.equal((await w.service.captureCheckpoint(opt)).ok,false);
+ assert.equal((await w.service.deleteCheckpoint(opt)).ok,false);
+});
+test('Panel confirmations bind to both the baseline and reviewed live state',async()=>{
+ const {w,p,cap}=await reviewWorld();
+ const opt={...p,confirmReplace:true,requireReview:true,
+ expectedCapture:cap.report.checkpointAt,expectedLiveRoot:cap.report.merkle.currentRoot};
+ assert.equal((await w.service.captureCheckpoint({...opt,expectedCapture:'outdated'})).ok,false);
+ w.issues.get('20002').fields.summary='Changed';
+ assert.equal((await w.service.captureCheckpoint(opt)).errorCode,'RECHECK');
+ const newReport=await w.service.checkContext(p);
+ assert.equal((await w.service.captureCheckpoint({...opt,expectedLiveRoot:newReport.merkle.currentRoot})).ok,true);
+});
+test('Separate invocations contend for a conditional lease and stale saves fail',async()=>{
+ const {w,p}=await reviewWorld();
+ const scope={...p.principal,anchorId:'20002',slot:p.slot};
+ const prev=await w.store.get(scope);
+ const set=w.kvs.set;
+ w.kvs.set=async(k,v,opt)=>{
+  if(k.startsWith('mutex:')){
+   assert.equal(opt.keyPolicy,'FAIL_IF_EXISTS');
+   assert.equal(opt.ttl.value,120);
+   if(w.mem.has(k))throw Error('busy');
+  }
+  return set(k,v);
+ };
+ const storage=createCheckpointStore({kvsClient:w.kvs});
+ const saves=await Promise.allSettled([w.store,storage].map(s=>s.save(scope,prev.snapshot)));
+ assert.equal(saves.filter(v=>v.status==='fulfilled').length,1);
+ assert.equal(saves.find(v=>v.status==='rejected').reason.code,'CONCURRENT_MODIFICATION');
+ await assert.rejects(storage.save(scope,prev.snapshot,{expectedRevision:'earlier'}),/changed/);
+ assert.ok(!Array.from(w.mem.keys()).some(k=>k.startsWith('mutex:')));
+});
+test('A team record and its workflow directory commit together',async()=>{
+ const w=createMultiplayerWorld();
+ const transactions=[];
+ w.kvs.transact=()=>{
+  const ops=[];
+  return {set(k,v){ops.push([k,v]);return this},delete(k){ops.push([k]);return this},async execute(){
+   transactions.push(ops);for(const [k,v] of ops){if(v)w.mem.set(k,v);else w.mem.delete(k)}
+  }};
+ };
+ const p={principal:w.principal('acct-alice'),trustedAnchorId:'20002',slot:'coding-agent'};
+ assert.equal((await w.service.captureCheckpoint(p)).ok,true);
+ assert.equal(transactions[0].length,2);
+ assert.ok(transactions[0].some(([,v])=>v.locks?.length===1));
+ assert.equal((await w.service.deleteCheckpoint(p)).ok,true);
+ assert.equal(transactions[1].length,2);
 });

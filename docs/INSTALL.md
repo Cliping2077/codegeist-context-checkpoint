@@ -1,5 +1,8 @@
 # Installation & Judge Testing Guide (`docs/INSTALL.md`)
 
+**Current release.** Shared capture needs Browse Projects and Edit Issues. Replacing or deleting a shared baseline also requires its creator or a project administrator in the issue panel. Older captures with dependencies may need review after direction-aware hashing. The byline checks access when expanded. Only the Jira validator evaluates the full set of team slots. A single-slot result leaves that decision open. Offline checks validate unsigned receipt structure and freshness. Use live MCP verification to compare against a stored baseline. Changes reverted before a recheck may go undetected.
+
+
 **Context Checkpoint** is an **8-module, cross-product Atlassian Forge app** for **Jira Cloud**, **Confluence Cloud** (optional cross-product integration), **Jira Workflow Validators (`jira:workflowValidator`)**, **Live Product Event Triggers (`trigger`)**, **Atlassian MCP (`rovo:mcp` — 5 tools)**, **Rovo Skills (`rovo:skill`)**, and **Rovo Agents (`rovo:agent`)**. It executes 100% on Forge-hosted compute and storage (`Runs on Atlassian` eligible) with zero external egress and zero runtime LLM cost.
 
 ---

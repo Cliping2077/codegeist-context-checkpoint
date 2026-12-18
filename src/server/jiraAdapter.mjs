@@ -432,6 +432,9 @@ export function createJiraAdapter({
 
     // Optional Parent Epic / Story
     const parent = rawParent ? parseEmbeddedIssueSummary(rawParent) : null;
+    if ((rawParent && !parent) || (rawSubtasks != null && !Array.isArray(rawSubtasks))) {
+      return {ok:false,reasonCode:REASON_CODES.INCOMPLETE_CONTEXT};
+    }
 
     // Optional Subtasks
     const subtasksList = Array.isArray(rawSubtasks) ? rawSubtasks : [];
@@ -445,6 +448,9 @@ export function createJiraAdapter({
     const parsedSubtasks = [];
     for (const stNode of subtasksList) {
       const parsedSt = parseEmbeddedIssueSummary(stNode);
+      if (!parsedSt || parsedSt.id === id || parsedSubtasks.some(st => st.id === parsedSt.id)) {
+        return {ok:false,reasonCode:REASON_CODES.INCOMPLETE_CONTEXT};
+      }
       if (parsedSt && parsedSt.id !== id) {
         parsedSubtasks.push(parsedSt);
       }

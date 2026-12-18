@@ -203,7 +203,7 @@ function createV3Harness() {
 
   let nowMs = Date.parse('2026-12-14T06:00:00.000Z');
   const store = createCheckpointStore({ kvsClient, now: () => nowMs });
-  const service = createCheckpointService({
+  const service = createCheckpointService({ permissionFor: async () => ({edit:true}),
     store,
     jiraAdapter,
     now: () => new Date(nowMs),

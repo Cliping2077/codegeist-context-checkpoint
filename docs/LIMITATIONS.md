@@ -1,5 +1,8 @@
 # Technical Scope & Known Limitations (`docs/LIMITATIONS.md`)
 
+**Current release.** Shared capture needs Browse Projects and Edit Issues. Replacing or deleting a shared baseline also requires its creator or a project administrator in the issue panel. Older captures with dependencies may need review after direction-aware hashing. The byline checks access when expanded. Only the Jira validator evaluates the full set of team slots. A single-slot result leaves that decision open. Offline checks validate unsigned receipt structure and freshness. Use live MCP verification to compare against a stored baseline. Changes reverted before a recheck may go undetected.
+
+
 Context Checkpoint prioritizes **determinism, zero plaintext storage, multiplayer fail-closed permission safety, and zero runtime LLM cost**. Key architectural boundaries:
 
 1. **Structural & Syntactic Fingerprints, Not Natural-Language Semantic Equivalence**
@@ -19,7 +22,7 @@ Context Checkpoint prioritizes **determinism, zero plaintext storage, multiplaye
 5. **Hybrid Team-Shared & Personal Slot Model with Zero Stored Historical Prose**
    - Personal draft slots (`default`, `personal-*`) are isolated per `(installScope, accountId)`, whereas workflow slots (`coding-agent`, `pre-pr`, `qa-handoff`, custom team slots) are shared per `(installScope, anchorId, slot)` so engineers, PMs on Confluence, tech leads clicking workflow transitions, and PR reviewers share one cryptographic baseline—always re-verified live under the active caller's `api.asUser()` permissions (redacting restricted titles/keys on `403`).
    - Because raw historical prose is never stored in Forge KVS, section diffs pinpoint *which live heading section or facet* changed alongside live `api.asUser()` excerpts (`driftedLiveContext`) and short SHA-256 digests rather than storing historical line-by-line plaintext diffs.
-   - Checkpoints expire 30 days after `capturedAt` on read (`EXPIRED_BASELINE`) and never auto-overwrite without explicit `confirmReplace=true`.
+   - Checkpoints expire 30 days after `capturedAt` on read (`EXPIRED_BASELINE`) and require issue-panel review for shared replacement.
 
 6. **Offline Structural/Claim Verification vs Live Forge KVS Baseline Verification**
    - `node cli/verify-receipt.mjs` verifies the embedded binary SHA-256 Merkle tree, all leaf inclusion proofs, `claimCommitment` (`issueKey`, `slot`, `status`, `checkpointAt`, `checkedAt`), and receipt freshness window 100% offline with zero Jira credentials in CI.

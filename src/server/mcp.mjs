@@ -46,7 +46,7 @@ export function extractTrustedMcpPrincipal(payload, context) {
 function isValidForwardBlockerLeafProgression(
   receiptLeaves = [],
   liveLeaves = [],
-  resolvedBlockerIds = []
+  resolvedBlockerIds = [], capturedLeaves = []
 ) {
   if (
     !Array.isArray(receiptLeaves) ||
@@ -63,6 +63,7 @@ function isValidForwardBlockerLeafProgression(
     const recLeaf = receiptLeaves[i];
     const curLeaf = liveLeaves[i];
     if (recLeaf === curLeaf) continue;
+    if (recLeaf !== capturedLeaves[i]) return false;
     if (typeof recLeaf !== 'string' || typeof curLeaf !== 'string') return false;
     const recParts = recLeaf.split(':');
     const curParts = curLeaf.split(':');
@@ -99,7 +100,7 @@ function untrustedMcpResponse(readOnly = true) {
 function buildNextRecommendedAction(report, issueKey, slot) {
   if (report.status === STATES.SAME) {
     return {
-      action: 'PROCEED_AND_ISSUE_RECEIPT',
+      action: 'CHECK_TEAM_BEFORE_HANDOFF',
       tool: 'get-handoff-receipt',
       inputs: { issueKey, slot },
     };
@@ -107,8 +108,8 @@ function buildNextRecommendedAction(report, issueKey, slot) {
   if (report.status === STATES.CHANGED) {
     return {
       action: 'APPLY_RECOVERY_DELTA_AND_REALIGN',
-      tool: 'capture-context-checkpoint',
-      inputs: { issueKey, slot, confirmReplace: true },
+      tool: null,
+      reviewIn: 'Jira issue panel',
       requiresHumanApprovalBeforeReplace: true,
     };
   }
@@ -160,8 +161,7 @@ function formatCompactMcpReport(report, fallbackIssueKey) {
     issueKey: cleanKey,
     slot: cleanSlot,
     status: report.status,
-    workflowGateVerdict:
-      report.status === STATES.SAME ? 'ALLOW_TRANSITION' : 'BLOCK_TRANSITION',
+    workflowGateVerdict: 'NOT_EVALUATED',
     checkedAt: report.checkedAt,
     ...(report.checkpointAt ? { checkpointAt: report.checkpointAt } : {}),
     ...(report.merkle?.receiptId ? { receiptId: report.merkle.receiptId } : {}),
@@ -213,6 +213,10 @@ function formatCompactMcpReport(report, fallbackIssueKey) {
     reasonCodes: report.reasonCodes,
     recommendation: report.recommendation,
   };
+}
+
+function isTeamSharedSlotSafe(slot) {
+  try { return isTeamSharedSlot(slot); } catch { return true; }
 }
 
 export function createMcpSuite(service = createCheckpointService()) {
@@ -292,6 +296,10 @@ export function createMcpSuite(service = createCheckpointService()) {
           ? payload.slot.trim()
           : 'coding-agent';
       const confirmReplace = payload?.confirmReplace === true;
+      if (confirmReplace && isTeamSharedSlotSafe(slot)) {
+        return {ok:false,readOnly:true,errorCode:'PANEL_REVIEW_REQUIRED',
+          message:'Review the live changes in the Jira issue panel to replace a team baseline.'};
+      }
       const res = await service.captureCheckpoint({
         principal: trusted.principal,
         issueIdOrKey: rawIssueKey,
@@ -454,6 +462,9 @@ export function createMcpSuite(service = createCheckpointService()) {
       const maxAgeMinutes =
         rawMaxAge === undefined || rawMaxAge === null ? 240 : Number(rawMaxAge);
 
+      if (!Number.isFinite(maxAgeMinutes) || maxAgeMinutes <= 0 || maxAgeMinutes > 240) {
+        return {verified:false, verdict:'INVALID_INPUT',code:'INVALID_MAX_AGE'};
+      }
       const cryptoCheck = verifyReceiptMarkdown(receiptMarkdown, {
         maxAgeMinutes,
         expectedIssueKey: rawIssueKey,
@@ -532,7 +543,7 @@ export function createMcpSuite(service = createCheckpointService()) {
           isValidForwardBlockerLeafProgression(
             cryptoCheck.leaves,
             liveReport.merkle?.liveLeaves,
-            liveReport.resolvedBlockerIds
+            liveReport.resolvedBlockerIds, liveReport.merkle?.capturedLeaves
           ));
       const liveRootMatches = matchesCurrentUnchanged || matchesForwardBlockerResolution;
 
@@ -574,6 +585,7 @@ export function createMcpSuite(service = createCheckpointService()) {
           anchorId: liveReport.scope.anchorId,
           excludeSlot: targetSlot,
         });
+        if (!teamGate.ok && !teamGate.blockingSlot) return {verified:false, verdict:'CANNOT_VERIFY_LIVE_GRAPH'};
         if (!teamGate.ok && teamGate.blockingSlot) {
           return {
             deterministic: true,
@@ -595,7 +607,7 @@ export function createMcpSuite(service = createCheckpointService()) {
         deterministic: true,
         readOnly: true,
         verified: true,
-        verdict: 'VERIFIED_FRESH_AND_AUTHENTIC',
+        verdict: 'LIVE_BASELINE_MATCHED',
         code: 'VERIFIED',
         issueKey: liveReport.scope?.anchorKey || rawIssueKey.toUpperCase(),
         slot: targetSlot,
