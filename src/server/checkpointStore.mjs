@@ -330,10 +330,11 @@ export function createCheckpointStore({
 
   async function queryShardedPrefix(client, prefix, maxItems = LIMITS.MAX_PROJECT_INDEX_ITEMS) {
     if (typeof client?.query !== 'function') return [];
+    const fetchCap = Math.max(maxItems, 100);
     const collected = [];
     let cursor = null;
-    while (collected.length < maxItems) {
-      const pageLimit = Math.min(20, maxItems - collected.length);
+    while (collected.length < fetchCap) {
+      const pageLimit = Math.min(20, fetchCap - collected.length);
       let builder = client
         .query()
         .where('key', { condition: 'BEGINS_WITH', values: [prefix] })
@@ -358,7 +359,7 @@ export function createCheckpointStore({
       const tb = typeof b.capturedAt === 'string' ? b.capturedAt : '';
       return tb.localeCompare(ta);
     });
-    return collected;
+    return collected.slice(0, maxItems);
   }
 
   async function readSiteIssueTeamLocks(client, { installScope, anchorId, siteHash }) {

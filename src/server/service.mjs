@@ -25,6 +25,7 @@ import {
 } from '../core/receipt.mjs';
 import {
   createCheckpointStore,
+  canonicalizeInstallScope,
   isValidProjectKey,
   isTeamSharedSlot,
   StoreSecurityError,
@@ -563,7 +564,7 @@ export function createCheckpointService({
     }
     return {
       accountId: principal.accountId.trim(),
-      installScope: principal.installScope.trim(),
+      installScope: canonicalizeInstallScope(principal.installScope),
       ...(typeof principal.siteUrl === 'string' && principal.siteUrl.trim()
         ? { siteUrl: principal.siteUrl.trim() }
         : {}),

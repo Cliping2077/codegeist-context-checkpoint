@@ -108,7 +108,7 @@ function FreshnessDonut({ percent = null, hasDrift = false, hasUnknown = false }
     ? 'cp-ring-arc-none'
     : safePct === 100
     ? 'cp-ring-arc-same'
-    : hasUnknown && !hasDrift && safePct === 0
+    : hasUnknown && !hasDrift
     ? 'cp-ring-arc-unknown'
     : hasDrift
     ? 'cp-ring-arc-changed'
