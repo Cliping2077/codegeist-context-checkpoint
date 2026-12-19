@@ -1,6 +1,10 @@
 # Verification, Live Cloud E2E & Benchmark Report (`docs/TEST_REPORT.md`)
 
-Local verification on 2026-12-19. The original cloud checklist further below covers an earlier release. The current suite adds direction, missing-data, workflow, receipt, permission, race, transaction and setup checks. The two newest checks ensure that the app-specific endpoint, per-install enablement and OAuth guidance agree across the product and documentation. They do not perform an OAuth exchange.
+Local verification on 2026-12-19. The original cloud checklist further below covers an earlier release. The current suite adds direction, missing-data, workflow, receipt, permission, race, transaction and setup checks. Two setup checks ensure that the app-specific endpoint, per-install enablement and OAuth guidance agree across the product and documentation. They do not perform an OAuth exchange.
+
+## Hosted checks on 19 December
+
+See [the external MCP test and two-account follow-up](LIVE_READ.md). The 3.5.0 production panel was checked in a separate Jira editor session without Confluence access. The 3.4.0 OAuth run used the first account. The app's scopes and server methods were unchanged between those runs. The four tests in `examples/stdio` are separate from the 100 app tests.
 
 ## Reproduce the two-reviewer case
 
@@ -14,12 +18,12 @@ On the development installation, the shared slot on a synthetic test item was ca
 
 The new test used a single account. External MCP clients, cross-account access changes and the configured live validator were not retested end to end in this run. The 36 scenarios below are synthetic.
 
-## 1. Automated Local Verification (`98 / 98 PASS`)
+## 1. Automated Local Verification (`100 / 100 PASS`)
 
 ```bash
 npm run build:ui        # Builds Issue Cockpit, Project Drift Radar, Confluence Spec Lock Byline, & preview workbench
 npm run lint:manifest   # Official @forge/manifest@13.11.0 semantic validators + Jan-2027 app.rovo check: PASSED (0 errors, 0 warnings)
-npm test                # 98/98 tests PASS
+npm test                # 100/100 tests PASS
 npm run benchmark       # 36/36 frozen synthetic scenarios exact match
 ```
 
@@ -28,7 +32,7 @@ npm run benchmark       # 36/36 frozen synthetic scenarios exact match
 | `reference/checkpoint.test.mjs` | 14 | Baseline deterministic comparison contract tests | **14 / 14 PASS** |
 | `tests/core.checkpoint.test.mjs` | 14 | Canonical JSON, ADF links/marks, limits (`25/100/25`), TTL, Unicode/CRLF, injection safety | **14 / 14 PASS** |
 | `tests/server.contract.test.mjs` | 6 | Jira `asUser`, personal slot ACL, spoofing defense, 403/404 redaction, concurrency `<= 3`, 429 retry, TOCTOU | **6 / 6 PASS** |
-| `tests/ui.render.test.mjs` | 2 | Issue Cockpit SSR 4-state rendering, strict Forge CSP (zero inline styles/scripts), XSS escaping | **2 / 2 PASS** |
+| `tests/ui.render.test.mjs` | 4 | Four states, CSP, escaping, missing evidence and recovery for readable expired baselines | **4 / 4 PASS** |
 | `tests/manifest.lint.test.mjs` | 1 | `@forge/manifest` semantic validators + `app.rovo` across all 8 Forge module surfaces, 11 function handlers, & 3 UI resources | **1 / 1 PASS** |
 | `tests/benchmark.24scenarios.test.mjs` | 1 | 36-scenario cross-product synthetic benchmark assertions | **1 / 1 PASS** |
 | `tests/v2.grandprize.test.mjs` | 5 | Structural ADF section diff, Merkle proofs, Confluence `v12→v13` & 403 redaction, Project Radar & 5-slot cap | **5 / 5 PASS** |

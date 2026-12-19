@@ -1,6 +1,6 @@
 # Context Checkpoint — Codegeist 2026
 
-![Tests: 98/98 Passing](https://img.shields.io/badge/Tests-98%2F98_Passing-1F845A)
+![Tests: 100/100 Passing](https://img.shields.io/badge/Tests-100%2F100_Passing-1F845A)
 ![Benchmark: 36/36 Exact](https://img.shields.io/badge/Synthetic_Benchmark-36%2F36_Exact_Match-0C66E4)
 ![Forge Modules: 8 Native](https://img.shields.io/badge/Forge_Modules-8_Native_+_5_MCP_Tools-0052CC?logo=atlassian&logoColor=white)
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC?logo=atlassian&logoColor=white)
@@ -129,7 +129,7 @@ Run `node examples/handoff.mjs`. Three simulated users exercise the actual handl
 
 ## Verification & 36-Scenario Synthetic Benchmark
 
-Run the complete UI build, official `@forge/manifest` + `app.rovo` lint, **98 automated unit/multiplayer-team/multi-tenant/sharded-KVS/AST/TinyLink/red-team/workflow/skill/Confluence/event-pulse/5-tool-MCP/browser-SHA256/doc-parity tests**, and 36-scenario synthetic benchmark locally:
+Run the complete UI build, official `@forge/manifest` + `app.rovo` lint, **100 automated unit/multiplayer-team/multi-tenant/sharded-KVS/AST/TinyLink/red-team/workflow/skill/Confluence/event-pulse/5-tool-MCP/browser-SHA256/doc-parity tests**, and 36-scenario synthetic benchmark locally:
 
 ```bash
 npm ci
@@ -158,6 +158,10 @@ npm run benchmark
 - [Technical Scope & Known Limitations](docs/LIMITATIONS.md)
 - [Demo Video Storyboard & Script](docs/DEMO_VIDEO_SCRIPT.md)
 - [Devpost Submission Copy](docs/DEVPOST_SUBMISSION_READY.md)
+
+## Two readers, one checkpoint
+
+[Read the Jira Cloud observations](docs/LIVE_READ.md#two-readers-one-checkpoint). A reader with access to the linked specification got a live match through MCP. A second Jira editor without Confluence access saw **Cannot verify** for the same shared checkpoint. The panel kept the original capture time visible.
 
 ## Production MCP check
 

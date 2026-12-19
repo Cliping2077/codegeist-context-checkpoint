@@ -822,7 +822,10 @@ export default function App({
         setReport(res.report);
         setConfirmMode(null);
       } else if (res?.errorCode === 'CONFIRM_REPLACE_REQUIRED') {
-        setConfirmMode('replace');
+        setConfirmMode(null);
+        const latest = await bridge.invoke('getStatus', { slot: selectedSlot });
+        if (latest?.report?.slot === selectedSlot) setReport(latest.report);
+        setErrorMsg('A checkpoint already exists. Review the current baseline before replacing it.');
       } else {
         if (res?.report) setReport(res.report);
         setErrorMsg(
@@ -909,6 +912,10 @@ export default function App({
     !sandboxStep &&
     (Boolean(activeReport?.checkpointAt) ||
       Boolean(activeReport?.reasonCodes?.includes('INVALID_BASELINE')));
+  // A failed live read cannot supply the reviewed root for a team replacement.
+  const missingReview = !sandboxStep && activeStatus === 'CANNOT_VERIFY' &&
+    !activeReport?.merkle?.currentRoot && !activeReport?.reasonCodes?.includes('INVALID_BASELINE');
+  const allowDeletePrompt = hasBaseline && !(missingReview && isTeamSlotName(selectedSlot));
   const isBusy = busyAction !== null;
   const liveAnchor = activeReport?.liveView?.anchor || null;
   const liveParent = activeReport?.liveView?.parent || null;
@@ -1262,7 +1269,7 @@ export default function App({
         </div>
       )}
 
-      {confirmMode === 'replace' && (
+      {confirmMode === 'replace' && !missingReview && (
         <div className="cp-confirm-box" role="region" aria-label="Confirm checkpoint replacement">
           <p className="cp-confirm-text">
             Replace slot &ldquo;{selectedSlot}&rdquo; with the current Jira specification, dependencies, and linked Confluence pages?
@@ -1288,7 +1295,7 @@ export default function App({
         </div>
       )}
 
-      {confirmMode === 'delete' && (
+      {confirmMode === 'delete' && allowDeletePrompt && (
         <div className="cp-confirm-box" role="region" aria-label="Confirm checkpoint deletion">
           <p className="cp-confirm-text">
             {isTeamSlotName(selectedSlot)
@@ -1488,7 +1495,7 @@ export default function App({
                     >
                       {busyAction === 'recheck' || busyAction === 'loading' ? 'Checking…' : 'Re-check'}
                     </button>
-                    {hasBaseline && (
+                    {hasBaseline && !missingReview && (
                       <button
                         type="button"
                         className="cp-btn"
@@ -1506,6 +1513,9 @@ export default function App({
             {activeReport.unavailableNotice && (
               <div className="cp-unavailable-box" role="alert">
                 {activeReport.unavailableNotice}
+                {missingReview && hasBaseline && (
+                  <span> Check access to linked Jira and Confluence items, then select Re-check. Replacement needs a complete review.</span>
+                )}
               </div>
             )}
 
@@ -1779,7 +1789,7 @@ export default function App({
                     >
                       {showHashes ? 'Hide hashes' : 'Hashes'}
                     </button>
-                    {hasBaseline && (
+                    {allowDeletePrompt && (
                       <button
                         type="button"
                         className="cp-v7-btn-ghost"

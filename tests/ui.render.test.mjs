@@ -136,3 +136,38 @@ test('UI T01/T02/T03/T07/T15: renders all 4 states accurately, never renders CAN
   assert.ok(!unknownHtml.includes('cp-lozenge-same'), 'CANNOT_VERIFY must never render green lozenge');
   assert.ok(unknownHtml.includes('Some captured context is unavailable.'));
 });
+
+test('A shared slot with unavailable evidence retains the lock and only offers rechecking in the hero', async () => {
+  const App = await loadAppComponent();
+  const html = renderToStaticMarkup(React.createElement(App, {
+    bridge: dummyBridge, initialIssueKey: 'CHK-2',
+    initialReport: {
+      slot: 'coding-agent', status: 'CANNOT_VERIFY',
+      checkpointAt: '2026-12-19T03:01:37.000Z',
+      checkedAt: '2026-12-19T09:00:00.000Z',
+      scope: { complete: false }, merkle: null, changes: [],
+      reasonCodes: ['SOURCE_UNAVAILABLE'], liveView: null,
+      unavailableNotice: 'Some captured context is unavailable.'
+    }
+  }));
+  assert.match(html, /Locked .*03:01:37 UTC/);
+  assert.match(html, /Re-check/);
+  assert.doesNotMatch(html, /Replace checkpoint|Confirm replace|Capture checkpoint|>Delete</);
+  assert.match(html, /Check access to linked Jira and Confluence items/);
+});
+
+test('A readable expired checkpoint still offers a reviewed replacement', async () => {
+  const App = await loadAppComponent();
+  const html = renderToStaticMarkup(React.createElement(App, {
+    bridge: dummyBridge, initialIssueKey: 'CHK-2',
+    initialReport: {
+      slot: 'coding-agent', status: 'CANNOT_VERIFY',
+      checkpointAt: '2026-11-01T03:01:37.000Z',
+      checkedAt: '2026-12-19T09:00:00.000Z',
+      scope: { complete: true }, merkle: { currentRoot: 'a'.repeat(64) },
+      reasonCodes: ['EXPIRED_BASELINE'], changes: []
+    }
+  }));
+  assert.match(html, /Replace checkpoint/);
+  assert.doesNotMatch(html, /Check access to linked Jira and Confluence items/);
+});
