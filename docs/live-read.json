@@ -1,0 +1,11 @@
+{
+  "available": [
+    "check-context-checkpoint",
+    "get-handoff-receipt",
+    "verify-handoff-receipt"
+  ],
+  "same": true,
+  "workflowNotEvaluated": true,
+  "matched": true,
+  "time": "2026-12-19T08:15:46.115Z"
+}

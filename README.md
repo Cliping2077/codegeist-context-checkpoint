@@ -159,6 +159,10 @@ npm run benchmark
 - [Demo Video Storyboard & Script](docs/DEMO_VIDEO_SCRIPT.md)
 - [Devpost Submission Copy](docs/DEVPOST_SUBMISSION_READY.md)
 
+## Production MCP check
+
+[See the hosted test and three calls](https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/LIVE_READ.md). A standalone MCP SDK client connected through OAuth to the production Forge endpoint. It checked a shared slot, retrieved the receipt and verified it against the live baseline. Workflow approval was not evaluated.
+
 ## Test the MCP protocol locally
 
 Run `cd examples/stdio`, `npm ci --ignore-scripts` and `npm test` with Node 24. Each test starts a separate local server process over stdio. The MCP SDK client lists the three read tools, checks Alice’s baseline as Bob, retrieves the receipt and verifies it. [See the four cases](https://github.com/Cliping2077/codegeist-context-checkpoint/tree/main/examples/stdio). No Atlassian login is required.
