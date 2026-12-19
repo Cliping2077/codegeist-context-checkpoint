@@ -27,7 +27,7 @@ The creator or a project administrator with the required issue permissions can r
 
 For the Jira panel and the synthetic tour, skip this section. For the in-product agent use Context Sentinel in Rovo where available.
 
-External MCP is off by default **for each installation**. A site or organization administrator opens **Atlassian Administration → Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools**. Enable only the intended tools. For a single-slot check, enable `check-context-checkpoint`. For the receipt exercise below, also enable `get-handoff-receipt` and `verify-handoff-receipt`. All three read the selected issue under the caller’s permissions. Review [Atlassian’s setup guidance](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/) before enabling external clients.
+External MCP is off by default **for each installation**. A site or organization administrator opens **Atlassian Administration → Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools**. Select the production installation if a DEV copy is also listed. If you see one **Expose tools to MCP-compatible apps** switch, **Enable tools** exposes all five tools, including initial capture. Use a test site and enable this only if you approve that scope. If individual controls are available, the read-only exercise needs only `check-context-checkpoint`, `get-handoff-receipt` and `verify-handoff-receipt`. All three read the selected issue under the caller’s permissions. Review [Atlassian’s setup guidance](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/) before enabling external clients.
 
 Connect a remote HTTP MCP client to `https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef`. If using a separately registered app, substitute its own app ID. Complete OAuth with the installed site and review the requested permissions. In Claude Code, use the following command and open `/mcp`.
 
@@ -42,7 +42,7 @@ List the enabled tools. If the site is missing during consent, verify the select
 3. Edit the issue summary and save it. Verify the **same receipt** again before acknowledging the change. Expect `STALE_AGAINST_LIVE_GRAPH`. Review the change in the Jira panel. Only the panel can replace a shared checkpoint.
 4. If a different shared slot needs review, the verifier can return `ACTIVE_TEAM_LOCK_DRIFTED` even when the selected slot matches. [Replay that case](HANDOFF.md). The configured Jira validator makes the transition decision.
 
-For an optional capture on a new test issue, enable `capture-context-checkpoint` and use `coding-agent`. For a project sweep, enable `list-project-checkpoints` and supply `projectKey`. Restore the original tool settings afterward.
+For an optional capture on a new test issue, call `capture-context-checkpoint` and use `coding-agent`. For a project sweep, call `list-project-checkpoints` and supply `projectKey`. Restore the original tool settings afterward.
 
 The offline CLI checks the structure, issue binding and age of an unsigned receipt. It cannot authenticate an author or establish current access. Compare against live evidence before deciding to proceed.
 
@@ -62,3 +62,9 @@ No Jira or Confluence content write permission is requested. Treat copied deltas
 With Node 24 and the Forge CLI, run `npm ci`, `npm run build:ui`, `npm run lint:manifest`, `npm test` and `npm run benchmark`. To deploy a separate copy under your own account, use `forge register` to replace the app ID, then `forge deploy -e development` and `forge install -e development` for the intended test site and products.
 
 [Limitations](LIMITATIONS.md) · [Evidence by segment](DEMO_VIDEO_SCRIPT.md) · [Test report](TEST_REPORT.md)
+
+## Test the MCP protocol locally
+
+Run `cd examples/stdio`, `npm ci --ignore-scripts` and `npm test` with Node 24. Each test starts a separate local server process over stdio. The MCP SDK client lists the three read tools, checks Alice’s baseline as Bob, retrieves the receipt and verifies it. [See the four cases](https://github.com/Cliping2077/codegeist-context-checkpoint/tree/main/examples/stdio). No Atlassian login is required.
+
+The handlers are the app’s own. The stdio adapter, identities, data, permissions and storage are fixtures. These tests do not exercise the hosted Forge endpoint or OAuth.

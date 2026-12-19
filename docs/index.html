@@ -454,7 +454,7 @@
       <div class="container">
         <h2>Check the handoff before merge.</h2>
         <p class="section-sub">Offline receipts are unsigned consistency checks. Verify the live baseline with MCP before relying on a receipt.</p>
-        <p class="section-sub">For an external client, an administrator must first open Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools in Atlassian Administration and enable the required tools. Select the installed site during OAuth. <a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/INSTALL.md">Setup guide</a></p>
+        <p class="section-sub">For an external client, an administrator must first open Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools in Atlassian Administration and review the scope. A single Enable tools switch exposes all five tools, including capture. Use a test site and restore the previous setting afterward. Select the installed site during OAuth. <a href="https://github.com/Cliping2077/codegeist-context-checkpoint/blob/main/docs/INSTALL.md">Setup guide</a></p>
         <pre><span class="c-muted"># 1. Add the app in Claude Code and complete OAuth with /mcp</span>
 <span class="c-blue">$ claude mcp add --transport http context-checkpoint https://mcp.atlassian.com/forge/66607ee2-c51e-4fe6-8624-8173eb44f9ef</span>
 

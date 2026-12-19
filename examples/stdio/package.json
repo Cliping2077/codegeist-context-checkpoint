@@ -1,0 +1,8 @@
+{
+  "name": "checkpoint-local-stdio",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test *.test.mjs"},
+  "engines": {"node": ">=24"},
+  "dependencies": {"@modelcontextprotocol/sdk": "1.32.3"}
+}

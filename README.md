@@ -109,7 +109,7 @@ flowchart LR
 
 ## Connect an external coding agent
 
-An administrator enables the intended tools for this installation in **Atlassian Administration → Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools**. External access is off by default. Enable only the tools needed for the test. The issue panel works without this step.
+An administrator manages external access for this installation in **Atlassian Administration → Apps → Sites → your site → Connected apps → Context Checkpoint → Details → Tools**. External access is off by default. If a single **Enable tools** button is shown, it exposes all five tools, including capture. Use a test site, review the scope first and restore the original setting afterward. The issue panel works without this step.
 
 Use the production app endpoint below with a remote HTTP MCP client. In Claude Code, run the command and then open `/mcp`. Complete OAuth, selecting the site with the enabled tools. Ask for `check-context-checkpoint` on an issue you can read in the `coding-agent` slot. A new issue should report `NO_CHECKPOINT`.
 
@@ -158,3 +158,9 @@ npm run benchmark
 - [Technical Scope & Known Limitations](docs/LIMITATIONS.md)
 - [Demo Video Storyboard & Script](docs/DEMO_VIDEO_SCRIPT.md)
 - [Devpost Submission Copy](docs/DEVPOST_SUBMISSION_READY.md)
+
+## Test the MCP protocol locally
+
+Run `cd examples/stdio`, `npm ci --ignore-scripts` and `npm test` with Node 24. Each test starts a separate local server process over stdio. The MCP SDK client lists the three read tools, checks Alice’s baseline as Bob, retrieves the receipt and verifies it. [See the four cases](https://github.com/Cliping2077/codegeist-context-checkpoint/tree/main/examples/stdio). No Atlassian login is required.
+
+The handlers are the app’s own. The stdio adapter, identities, data, permissions and storage are fixtures. These tests do not exercise the hosted Forge endpoint or OAuth.
